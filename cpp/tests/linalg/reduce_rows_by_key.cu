@@ -13,13 +13,18 @@
 #include <raft/util/kernel_launch.hpp>
 
 #include <gtest/gtest.h>
+#include <thrust/iterator/transform_iterator.h>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <iostream>
 #include <limits>
 #include <tuple>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace raft {
@@ -616,6 +621,116 @@ void check_narrow_bucket_edges()
 
 TEST(ReduceRowsByKey, NarrowFP32BucketEdges) { check_narrow_bucket_edges<float>(); }
 TEST(ReduceRowsByKey, NarrowFP64BucketEdges) { check_narrow_bucket_edges<double>(); }
+
+TEST(ReduceRowsByKey, FourColumnExactRoundingAcrossInputLayouts)
+{
+  constexpr int columns = 4;
+  constexpr int keys    = 10'000;
+  constexpr int rows    = 6;
+  const float infinity  = std::numeric_limits<float>::infinity();
+  const float max       = std::numeric_limits<float>::max();
+  const float tiny      = std::numeric_limits<float>::denorm_min();
+  const float nan       = std::bit_cast<float>(0x7fc01234u);
+  const float input[rows][columns] = {{1, -1, 1, infinity},
+                                      {0x1p-24f, -0x1p-24f, tiny, -max},
+                                      {0x1p-54f, -0x1p-54f, -1, -max},
+                                      {infinity, max, tiny, nan},
+                                      {-infinity, max, -tiny, 0},
+                                      {1, 0, -tiny, 0}};
+  const uint32_t labels[rows] = {127, 127, 127, 128, 128, 128};
+  const uint32_t expected[] = {0x3f800001u, 0xbf800001u, 0x00000001u, 0x7f800000u,
+                               0x7fc00000u, 0x7f800000u, 0x80000001u, 0x7fc00000u};
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle).get();
+  rmm::device_uvector<uint32_t> device_keys(rows, stream);
+  rmm::device_uvector<float> sums(keys * columns, stream);
+  raft::update_device(device_keys.data(), labels, rows, stream);
+  // Offset 1 forces scalar loads even at stride 4. NaN padding exposes overreads.
+  for (const auto [stride, offset] : {std::pair{4, 0}, std::pair{4, 1}, std::pair{7, 0}}) {
+    std::vector<float> host(offset + rows * stride, nan);
+    for (int row = 0; row < rows; ++row) {
+      std::copy_n(input[row], columns, host.begin() + offset + row * stride);
+    }
+    rmm::device_uvector<float> device_input(host.size(), stream);
+    raft::update_device(device_input.data(), host.data(), host.size(), stream);
+    detail::reduce_rows_by_key(device_input.data() + offset,
+                               stride,
+                               device_keys.data(),
+                               static_cast<char*>(nullptr),
+                               rows,
+                               columns,
+                               keys,
+                               sums.data(),
+                               stream,
+                               true);
+    float actual[2 * columns];
+    raft::update_host(actual, sums.data() + 127 * columns, 2 * columns, stream);
+    resource::sync_stream(handle, stream);
+    for (int i = 0; i < 2 * columns; ++i) {
+      EXPECT_EQ(std::bit_cast<uint32_t>(actual[i]), expected[i])
+        << "stride=" << stride << " offset=" << offset << " output=" << i;
+    }
+  }
+}
+
+namespace {
+
+struct negate_double {
+  __host__ __device__ double operator()(double value) const { return -value; }
+};
+
+class pointer_convertible_negation_iterator
+  : public thrust::transform_iterator<negate_double, const double*> {
+  using base_type = thrust::transform_iterator<negate_double, const double*>;
+
+ public:
+  __host__ __device__ explicit pointer_convertible_negation_iterator(const double* data)
+    : base_type(data, negate_double{})
+  {
+  }
+
+  __host__ __device__ operator const double*() const { return this->base(); }
+
+  __host__ __device__ auto operator+(std::ptrdiff_t offset) const
+    -> pointer_convertible_negation_iterator
+  {
+    return pointer_convertible_negation_iterator(this->base() + offset);
+  }
+};
+
+}  // namespace
+
+TEST(ReduceRowsByKey, NarrowFP64PreservesConvertibleIteratorTransform)
+{
+  static_assert(std::is_convertible_v<pointer_convertible_negation_iterator, const double*>);
+  constexpr int ncols  = 4;
+  constexpr int nrows  = 3;
+  constexpr int nkeys  = 1'000;
+  const double input[] = {1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11., 12.};
+  const uint32_t keys[] = {127, 128, 127};
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle).get();
+  rmm::device_uvector<double> data(nrows * ncols, stream), sums(nkeys * ncols, stream);
+  rmm::device_uvector<uint32_t> device_keys(nrows, stream);
+  raft::update_device(data.data(), input, nrows * ncols, stream);
+  raft::update_device(device_keys.data(), keys, nrows, stream);
+  reduce_rows_by_key(pointer_convertible_negation_iterator(data.data()),
+                     ncols,
+                     device_keys.data(),
+                     static_cast<char*>(nullptr),
+                     nrows,
+                     ncols,
+                     nkeys,
+                     sums.data(),
+                     stream);
+  std::vector<double> output(sums.size());
+  raft::update_host(output.data(), sums.data(), output.size(), stream);
+  resource::sync_stream(handle, stream);
+  for (int col = 0; col < ncols; ++col) {
+    EXPECT_EQ(output[127 * ncols + col], -input[col] - input[2 * ncols + col]);
+    EXPECT_EQ(output[128 * ncols + col], -input[ncols + col]);
+  }
+}
 
 TEST(ReduceRowsByKeyDryRun, Allocations)
 {

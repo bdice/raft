@@ -1588,8 +1588,9 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
       }
     }
   }
-  if constexpr (std::is_same_v<SumsT, double> &&
-                std::is_convertible_v<DataIteratorT, const double*>) {
+  constexpr bool kIsDoublePointer =
+    std::is_same_v<DataIteratorT, const double*> || std::is_same_v<DataIteratorT, double*>;
+  if constexpr (std::is_same_v<SumsT, double> && kIsDoublePointer) {
     if (rrbk_bucket::try_reduce(
           static_cast<const double*>(d_A), ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run)) {
       return;
