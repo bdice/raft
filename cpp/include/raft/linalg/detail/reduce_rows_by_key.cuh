@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include "reduce_rows_by_key_bucket.cuh"
+
 #include <raft/core/detail/macros.hpp>
 #include <raft/core/error.hpp>
 #include <raft/util/cuda_utils.cuh>
@@ -1584,6 +1586,13 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
           static_cast<const float*>(d_A), ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run);
         return;
       }
+    }
+  }
+  if constexpr (std::is_same_v<SumsT, double> &&
+                std::is_convertible_v<DataIteratorT, const double*>) {
+    if (rrbk_bucket::try_reduce(
+          static_cast<const double*>(d_A), ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run)) {
+      return;
     }
   }
   rrbk_csr(d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run);
