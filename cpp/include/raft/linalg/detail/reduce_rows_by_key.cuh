@@ -1568,7 +1568,10 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
                "Too many keys");
   // IdxT may be unsigned or 32-bit; all paths index with int64_t.
   const int64_t m = nrows, n = ncols, k = nkeys, ld = lda;
-  if (rrbk_make_priv_plan<SumsT>(m, n, k).ok) {
+  // On wide FP32 input, a column-tiled private reduction rereads keys and weights
+  // for each tile. The sorted row path amortizes the sort over the full matrix.
+  const bool wide_float = std::is_same_v<SumsT, float> && m >= 65'536 && n >= 512 && k <= 128;
+  if (!wide_float && rrbk_make_priv_plan<SumsT>(m, n, k).ok) {
     rrbk_priv(d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run);
     return;
   }
