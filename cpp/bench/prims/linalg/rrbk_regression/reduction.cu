@@ -13,6 +13,7 @@
 #include <cuda_profiler_api.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -260,19 +261,37 @@ void verify_cancellation(int64_t rows, int64_t columns, int64_t key_count)
 void verify()
 {
   verify_cancellation<float>(1024, 4, 8);
+  verify_cancellation<float>(8192, 100, 64);
   verify_cancellation<float>(10000, 1, 10000);
   verify_cancellation<float>(8192, 128, 512);
   verify_cancellation<float>(4096, 768, 256);
   verify_cancellation<double>(8192, 1, 10000);
+  verify_cancellation<double>(8192, 100, 64);
   verify_cancellation<double>(4096, 768, 256);
 
-  auto midpoint = verify_reduction(std::vector<float>{1.0f, 0x1p-24f, 0x1p-54f},
-                                   std::vector<uint32_t>{0, 0, 0},
-                                   std::vector<float>{},
-                                   1,
-                                   10000);
-  if (midpoint[0] != std::nextafter(1.0f, std::numeric_limits<float>::infinity())) {
-    throw std::runtime_error("Exact FP32 bins double-rounded a sum just above a midpoint");
+  const float infinity = std::numeric_limits<float>::infinity();
+  const float smallest = std::numeric_limits<float>::denorm_min();
+  auto bins            = verify_reduction(std::vector<float>{1.0f,
+                                                             0x1p-24f,
+                                                             0x1p-54f,
+                                                             -1.0f,
+                                                             -0x1p-24f,
+                                                             -0x1p-54f,
+                                                             1.0f,
+                                                             smallest,
+                                                             -1.0f,
+                                                             std::bit_cast<float>(0x7fc00001u),
+                                                             std::bit_cast<float>(0x7fcfffffu),
+                                                             infinity,
+                                                             -infinity},
+                               std::vector<uint32_t>{0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 4, 4},
+                               std::vector<float>{},
+                               1,
+                               10000);
+  if (bins[0] != std::nextafter(1.0f, infinity) || bins[1] != std::nextafter(-1.0f, -infinity) ||
+      bins[2] != smallest || std::bit_cast<uint32_t>(bins[3]) != 0x7fc00000u ||
+      std::bit_cast<uint32_t>(bins[4]) != 0x7fc00000u) {
+    throw std::runtime_error("Exact FP32 bins failed midpoint, subnormal, or NaN validation");
   }
 }
 

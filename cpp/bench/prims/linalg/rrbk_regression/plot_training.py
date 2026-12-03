@@ -149,7 +149,8 @@ def render(panels, title, footer, output):
 
 def render_agreement(measured, gpu, reference_gpu, output):
     """Compare the speedups shape by shape on the same log scale."""
-    fig, axis = plt.subplots(figsize=(8, 6.5), layout="constrained")
+    fig, axis = plt.subplots(figsize=(9.5, 6.5))
+    fig.subplots_adjust(left=0.15, right=0.73, bottom=0.12, top=0.91)
     measured = np.asarray(measured, dtype=float)
     reference = np.asarray(REFERENCE[reference_gpu], dtype=float)
     measured_log = np.log2(measured)

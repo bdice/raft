@@ -21,4 +21,8 @@ RAFT_PROFILE=1 ncu --profile-from-start off --kernel-name-base function \
   --kernel-name "regex:$kernel_regex" --launch-count 1 --clock-control none \
   --section SpeedOfLight --section LaunchStats --section MemoryWorkloadAnalysis \
   --section Occupancy --section SchedulerStats --export "$output" "$@"
-ncu --import "$output.ncu-rep" --page raw --csv > "$output-ncu.csv"
+report="$output.ncu-rep"
+if [[ -f "$output.ncu-repz" ]]; then
+  report="$output.ncu-repz"
+fi
+ncu --import "$report" --page raw --csv > "$output-ncu.csv"

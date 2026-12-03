@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -507,6 +508,55 @@ TEST(ReduceRowsByKey, InfWithOverflowingFiniteSum)
   raft::update_host(&out, sums.data(), 1, stream);
   resource::sync_stream(handle, stream);
   EXPECT_EQ(out, std::numeric_limits<float>::infinity());
+}
+
+TEST(ReduceRowsByKey, ExactBinsRoundingAndNaNs)
+{
+  raft::resources handle;
+  auto stream                      = resource::get_cuda_stream(handle).get();
+  constexpr int nkeys              = 10000;
+  constexpr int ncols              = 1;
+  const float infinity             = std::numeric_limits<float>::infinity();
+  const float smallest             = std::numeric_limits<float>::denorm_min();
+  const std::vector<float> input   = {1.0f,
+                                      0x1p-24f,
+                                      0x1p-54f,
+                                      -1.0f,
+                                      -0x1p-24f,
+                                      -0x1p-54f,
+                                      1.0f,
+                                      smallest,
+                                      -1.0f,
+                                      std::bit_cast<float>(0x7fc00001u),
+                                      std::bit_cast<float>(0x7fcfffffu),
+                                      infinity,
+                                      -infinity};
+  const std::vector<uint32_t> keys = {0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 4, 4};
+  const auto nrows                 = static_cast<int>(input.size());
+  rmm::device_uvector<float> device_input(nrows, stream), sums(nkeys, stream);
+  rmm::device_uvector<uint32_t> device_keys(nrows, stream);
+  raft::update_device(device_input.data(), input.data(), input.size(), stream);
+  raft::update_device(device_keys.data(), keys.data(), keys.size(), stream);
+  for (int repetition = 0; repetition < 3; ++repetition) {
+    reduce_rows_by_key(device_input.data(),
+                       ncols,
+                       device_keys.data(),
+                       static_cast<char*>(nullptr),
+                       nrows,
+                       ncols,
+                       nkeys,
+                       sums.data(),
+                       stream,
+                       true);
+    std::vector<float> output(5);
+    raft::update_host(output.data(), sums.data(), output.size(), stream);
+    resource::sync_stream(handle, stream);
+    EXPECT_EQ(output[0], std::nextafter(1.0f, infinity));
+    EXPECT_EQ(output[1], std::nextafter(-1.0f, -infinity));
+    EXPECT_EQ(output[2], smallest);
+    EXPECT_EQ(std::bit_cast<uint32_t>(output[3]), 0x7fc00000u);
+    EXPECT_EQ(std::bit_cast<uint32_t>(output[4]), 0x7fc00000u);
+  }
 }
 
 TEST(ReduceRowsByKeyDryRun, Allocations)

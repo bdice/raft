@@ -209,16 +209,28 @@ rrbk_priv_plan rrbk_make_priv_plan(IdxT nrows, IdxT ncols, IdxT nkeys)
 {
   rrbk_priv_plan pl{};
   if (nrows <= 0 || ncols <= 0 || nkeys <= 0) { return pl; }
-  const IdxT max_cols =
-    std::min<IdxT>({ncols, IdxT{128}, static_cast<IdxT>(kPrivSmemBytes / (sizeof(SumsT) * nkeys))});
+  const auto slots    = kPrivSmemBytes / (sizeof(SumsT) * nkeys);
+  const IdxT max_cols = std::min<IdxT>({ncols, IdxT{128}, static_cast<IdxT>(slots)});
   if (max_cols < 1) { return pl; }
+  const auto copies_for = [&](int cols) {
+    return static_cast<int>(std::min<std::size_t>(kPrivMaxThreads / cols, slots / cols));
+  };
+  const auto min_threads = std::min<IdxT>(kPrivMinThreads, ncols * 16);
   // Equal-width column tiles: a ragged last tile would leave most of its block idle.
   pl.tile_cols = static_cast<int>(ceildiv<IdxT>(ncols, ceildiv<IdxT>(ncols, max_cols)));
-  pl.n_copies  = static_cast<int>(std::min<std::size_t>(
-    kPrivMaxThreads / pl.tile_cols, kPrivSmemBytes / (sizeof(SumsT) * nkeys * pl.tile_cols)));
+  pl.n_copies  = copies_for(pl.tile_cols);
+  // A one-copy tile has little row parallelism. Try two narrower column tiles before sorting.
+  if (pl.n_copies < 2 && ncols <= 128 && max_cols > 1) {
+    const auto paired_cols = std::max<IdxT>(1, max_cols / 2);
+    pl.tile_cols = static_cast<int>(ceildiv<IdxT>(ncols, ceildiv<IdxT>(ncols, paired_cols)));
+    pl.n_copies  = copies_for(pl.tile_cols);
+    if (pl.n_copies * pl.tile_cols < min_threads && pl.tile_cols > WarpSize) {
+      pl.tile_cols = WarpSize;
+      pl.n_copies  = copies_for(pl.tile_cols);
+    }
+  }
   // Few threads per block starve the loads; the sorted paths are faster there.
-  pl.ok = pl.n_copies >= 2 &&
-          pl.n_copies * pl.tile_cols >= std::min<IdxT>(kPrivMinThreads, ncols * 16) &&
+  pl.ok = pl.n_copies >= 2 && pl.n_copies * pl.tile_cols >= min_threads &&
           ceildiv<IdxT>(ncols, pl.tile_cols) <= IdxT{MAX_BLOCKS};
   // Partial traffic (n_parts * nkeys * ncols) stays below ~1/16 of the input.
   pl.n_parts       = std::clamp<int64_t>(nrows / (16 * nkeys), 1, kPrivMaxParts);
@@ -286,6 +298,10 @@ struct rrbk_bins_plan {
   int nbins = 0;  // int64 words per output
 };
 
+// The last bin only receives the high part of a split mantissa, which has at most 23 bits.
+// With bw >= 25, ceil(log2(nrows)) <= 37, so its signed sum fits after a three-bit shift.
+HDI bool rrbk_pack_nonfinite(rrbk_bins_plan pl) { return pl.bw >= 25; }
+
 /**
  * Bin layout for nrows rows. A finite float x is m * 2^(l - off - 149) with an integer mantissa
  * m < 2^24 and l in [0, 254 + off). Bin b holds units of 2^(b * bw - off - 149). One product adds
@@ -307,7 +323,63 @@ rrbk_bins_plan rrbk_make_bins_plan(IdxT nrows)
   return pl;
 }
 
-DI double rrbk_pow2(int k) { return __longlong_as_double(static_cast<long long>(k + 1023) << 52); }
+/** Round the normalized signed limbs directly to binary32, including subnormals and ties. */
+DI float rrbk_round_bins(const unsigned long long* bins,
+                         int first,
+                         long long carry,
+                         rrbk_bins_plan pl)
+{
+  if (first == pl.nbins && carry == 0) { return 0.0f; }
+  const bool negative = carry < 0;
+  const unsigned sign = negative ? 0x80000000u : 0u;
+  const auto mask     = (1ull << pl.bw) - 1;
+  // The first nonzero limb consumes the borrow when the signed value is negated.
+  const auto high = negative ? 0ull - static_cast<unsigned long long>(carry) - (first < pl.nbins)
+                             : static_cast<unsigned long long>(carry);
+  auto magnitude  = [&](int limb) {
+    if (limb == pl.nbins) { return high; }
+    if (!negative || limb < first) { return bins[limb]; }
+    return (0ull - bins[limb] - (limb > first)) & mask;
+  };
+  int last = pl.nbins;
+  while (magnitude(last) == 0) {
+    --last;
+  }
+  const int leading    = last * pl.bw + 63 - __clzll(magnitude(last));
+  const int cut        = max(pl.off, leading - 23);
+  int word             = min(cut / pl.bw, pl.nbins);
+  const int shift      = cut - word * pl.bw;
+  unsigned significand = static_cast<unsigned>(magnitude(word) >> shift);
+  for (int bits = pl.bw - shift; word < last && bits < 24; bits += pl.bw) {
+    significand |= static_cast<unsigned>(magnitude(++word)) << bits;
+  }
+  significand &= 0xffffffu;
+  if (cut > 0) {
+    const int guard_bit  = cut - 1;
+    const int guard_word = min(guard_bit / pl.bw, pl.nbins);
+    const bool guard     = (magnitude(guard_word) >> (guard_bit - guard_word * pl.bw)) & 1ull;
+    const int trailing   = first * pl.bw + __ffsll(static_cast<long long>(magnitude(first))) - 1;
+    if (guard && (trailing < guard_bit || (significand & 1u))) { ++significand; }
+  }
+  int exponent = max(0, leading - pl.off - 22);
+  if (significand == 0x1000000u) {
+    significand >>= 1;
+    ++exponent;
+  }
+  if (exponent >= 255) { return __uint_as_float(sign | 0x7f800000u); }
+  // A subnormal that rounds to 0x800000 naturally becomes the smallest normal.
+  const unsigned mantissa = exponent == 0 ? significand : significand & 0x7fffffu;
+  return __uint_as_float(sign | (static_cast<unsigned>(exponent) << 23) | mantissa);
+}
+
+constexpr unsigned kBinsPosInf = 1u;
+constexpr unsigned kBinsNegInf = 2u;
+constexpr unsigned kBinsNaN    = 4u;
+
+DI unsigned rrbk_nonfinite_flags(unsigned bits)
+{
+  return (bits & 0x7fffffu) != 0 ? kBinsNaN : ((bits >> 31) ? kBinsNegInf : kBinsPosInf);
+}
 
 /**
  * Adds every rounded product x = a * w as an exact integer: its mantissa shifted to its exponent
@@ -324,7 +396,7 @@ RAFT_KERNEL __launch_bounds__(kBinsBlock) rrbk_bins_add_kernel(DataIteratorT d_A
                                                                int lc_log2,
                                                                rrbk_bins_plan pl,
                                                                unsigned long long* acc,
-                                                               float* d_sums)
+                                                               unsigned* nonfinite)
 {
   const int lc      = 1 << lc_log2;
   const IdxT groups = static_cast<IdxT>(gridDim.x) * (blockDim.x >> lc_log2);
@@ -340,9 +412,14 @@ RAFT_KERNEL __launch_bounds__(kBinsBlock) rrbk_bins_add_kernel(DataIteratorT d_A
       const float x    = __fmul_rn(static_cast<float>(d_A[i * lda + c]), w);
       const unsigned u = __float_as_uint(x);
       const unsigned e = (u >> 23) & 0xffu;
-      // Inf and NaN have no integer representation; any order of adding them gives the same result.
+      // Merge classifications with an order-independent operation and canonicalize any NaN.
       if (e == 0xffu) {
-        atomicAdd(d_sums + key * ncols + c, x);
+        const auto flags = rrbk_nonfinite_flags(u);
+        if (rrbk_pack_nonfinite(pl)) {
+          atomicOr(base + (pl.nbins - 1) * ncols + c, static_cast<unsigned long long>(flags));
+        } else {
+          atomicOr(nonfinite + key * ncols + c, flags);
+        }
         continue;
       }
       const unsigned long long m = (u & 0x7fffffu) | (e != 0 ? 0x800000u : 0u);
@@ -354,35 +431,56 @@ RAFT_KERNEL __launch_bounds__(kBinsBlock) rrbk_bins_add_kernel(DataIteratorT d_A
       const unsigned long long hi = v >> pl.bw;
       const bool neg              = (u >> 31) != 0;
       if (lo != 0) { atomicAdd(base + b * ncols + c, neg ? 0ull - lo : lo); }
-      if (hi != 0) { atomicAdd(base + (b + 1) * ncols + c, neg ? 0ull - hi : hi); }
+      if (hi != 0) {
+        const auto high = (b + 1 == pl.nbins - 1 && rrbk_pack_nonfinite(pl)) ? hi << 3 : hi;
+        atomicAdd(base + (b + 1) * ncols + c, neg ? 0ull - high : high);
+      }
     }
   }
 }
 
 /** Normalizes each output's bins with carries and converts the integer sum to float once. */
 template <typename IdxT>
-RAFT_KERNEL rrbk_bins_finish_kernel(
-  const unsigned long long* acc, IdxT nkeys, IdxT ncols, rrbk_bins_plan pl, float* d_sums)
+RAFT_KERNEL rrbk_bins_finish_kernel(const unsigned long long* acc,
+                                    const unsigned* nonfinite,
+                                    IdxT nkeys,
+                                    IdxT ncols,
+                                    rrbk_bins_plan pl,
+                                    float* d_sums)
 {
   constexpr int kMaxBins = 16;
   const IdxT i           = static_cast<IdxT>(blockIdx.x) * blockDim.x + threadIdx.x;
   if (i >= nkeys * ncols) { return; }
   const IdxT key              = i / ncols;
   const unsigned long long* p = acc + key * pl.nbins * ncols + (i - key * ncols);
-  long long carry             = 0;
-  long long bins[kMaxBins];
+  auto high                   = static_cast<long long>(p[(pl.nbins - 1) * ncols]);
+  const float previous        = d_sums[i];
+  unsigned flags;
+  if (rrbk_pack_nonfinite(pl)) {
+    flags = static_cast<unsigned>(high) & 7u;
+    high >>= 3;
+  } else {
+    flags = nonfinite[i];
+  }
+  if (flags != 0) {
+    if (!isfinite(previous)) { flags |= rrbk_nonfinite_flags(__float_as_uint(previous)); }
+    d_sums[i] = __uint_as_float(flags == kBinsPosInf   ? 0x7f800000u
+                                : flags == kBinsNegInf ? 0xff800000u
+                                                       : 0x7fc00000u);
+    return;
+  }
+  if (!isfinite(previous)) { return; }
+  const auto mask = (1ull << pl.bw) - 1;
+  long long carry = 0;
+  unsigned long long bins[kMaxBins];
+  int first = pl.nbins;
   for (int b = 0; b < pl.nbins; ++b) {
-    const long long t = static_cast<long long>(p[b * ncols]) + carry;
+    const long long t = (b == pl.nbins - 1 ? high : static_cast<long long>(p[b * ncols])) + carry;
     carry             = t >> pl.bw;
-    bins[b]           = t - (carry << pl.bw);
+    bins[b]           = static_cast<unsigned long long>(t) & mask;
+    if (bins[b] != 0 && first == pl.nbins) { first = b; }
   }
-  double s = static_cast<double>(carry) * rrbk_pow2(pl.nbins * pl.bw - pl.off - 149);
-  for (int b = pl.nbins - 1; b >= 0; --b) {
-    s += static_cast<double>(bins[b]) * rrbk_pow2(b * pl.bw - pl.off - 149);
-  }
-  // An Inf or NaN already added by the add kernel absorbs any finite total; adding a finite total
-  // that overflows float could otherwise turn +Inf into NaN.
-  if (isfinite(d_sums[i])) { d_sums[i] += static_cast<float>(s); }
+  d_sums[i] = previous + rrbk_round_bins(bins, first, carry, pl);
 }
 
 template <typename DataIteratorT, typename KeysIteratorT, typename WeightT, typename IdxT>
@@ -397,12 +495,14 @@ void rrbk_bins(DataIteratorT d_A,
                cudaStream_t st,
                bool dry_run)
 {
-  const auto pl    = rrbk_make_bins_plan(nrows);
-  const IdxT n_acc = nkeys * pl.nbins * ncols;
-  rmm::device_uvector<unsigned long long> acc(n_acc, st);
-  if (!dry_run) {
-    RAFT_CUDA_TRY(cudaMemsetAsync(acc.data(), 0, sizeof(unsigned long long) * n_acc, st));
-  }
+  const auto pl         = rrbk_make_bins_plan(nrows);
+  const IdxT n_acc      = nkeys * pl.nbins * ncols;
+  const auto flag_bytes = rrbk_pack_nonfinite(pl) ? 0 : sizeof(unsigned) * nkeys * ncols;
+  const auto bytes      = sizeof(unsigned long long) * n_acc + flag_bytes;
+  rmm::device_buffer scratch(bytes, st);
+  auto* acc       = static_cast<unsigned long long*>(scratch.data());
+  auto* nonfinite = flag_bytes == 0 ? nullptr : reinterpret_cast<unsigned*>(acc + n_acc);
+  if (!dry_run) { RAFT_CUDA_TRY(cudaMemsetAsync(scratch.data(), 0, bytes, st)); }
   int lc_log2 = 0;
   while ((IdxT{1} << lc_log2) < std::min<IdxT>(ncols, 32)) {
     ++lc_log2;
@@ -421,13 +521,14 @@ void rrbk_bins(DataIteratorT d_A,
                       ncols,
                       lc_log2,
                       pl,
-                      acc.data(),
-                      d_sums);
+                      acc,
+                      nonfinite);
   raft::launch_kernel({st, 0, dry_run},
                       dim3(static_cast<uint32_t>(ceildiv<IdxT>(nkeys * ncols, 256))),
                       dim3(256),
                       rrbk_bins_finish_kernel<IdxT>,
-                      static_cast<const unsigned long long*>(acc.data()),
+                      static_cast<const unsigned long long*>(acc),
+                      static_cast<const unsigned*>(nonfinite),
                       nkeys,
                       ncols,
                       pl,
@@ -909,7 +1010,14 @@ RAFT_KERNEL rrbk_csr_offsets_kernel(const uint32_t* s_keys,
                                     uint64_t* cnt,
                                     unsigned* counters)
 {
-  const IdxT k = static_cast<IdxT>(blockIdx.x) * blockDim.x + threadIdx.x;
+  const IdxT k      = static_cast<IdxT>(blockIdx.x) * blockDim.x + threadIdx.x;
+  const IdxT stride = static_cast<IdxT>(gridDim.x) * blockDim.x;
+  for (IdxT i = k; i < nkeys * n_tiles; i += stride) {
+    counters[i] = 0;
+  }
+
+  // Lanes share neighboring boundaries. The sentinel at nkeys participates in the exchange.
+  const unsigned participating = __ballot_sync(0xffffffffu, k <= nkeys);
   if (k > nkeys) { return; }
   auto lower_bound = [&](IdxT key) {
     IdxT lo = 0, hi = n;
@@ -923,17 +1031,16 @@ RAFT_KERNEL rrbk_csr_offsets_kernel(const uint32_t* s_keys,
     }
     return lo;
   };
-  const IdxT b = lower_bound(k);
-  off[k]       = b;
+  const IdxT b    = lower_bound(k);
+  off[k]          = b;
+  const IdxT next = __shfl_down_sync(participating, b, 1);
   if (k == nkeys) {
     cnt[k] = 0;
     return;
   }
-  for (IdxT t = 0; t < n_tiles; ++t) {
-    counters[k * n_tiles + t] = 0;
-  }
-  const auto c = static_cast<uint64_t>(ceildiv<IdxT>(lower_bound(k + 1) - b, chunk));
-  cnt[k]       = (c << 32) | (c > 1 ? c : 0);
+  const IdxT end = (threadIdx.x % WarpSize == WarpSize - 1) ? lower_bound(k + 1) : next;
+  const auto c   = static_cast<uint64_t>(ceildiv<IdxT>(end - b, chunk));
+  cnt[k]         = (c << 32) | (c > 1 ? c : 0);
 }
 
 /** (Vectorized) load of VecLen contiguous elements, zero when invalid. */
@@ -1133,19 +1240,15 @@ void rrbk_csr_launch(DataIteratorT d_A,
                      IdxT nkeys,
                      IdxT ncols,
                      IdxT chunk,
+                     int lc,
+                     IdxT n_tiles,
                      SumsT* partials,
                      unsigned* counters,
                      SumsT* d_sums,
                      cudaStream_t st,
                      bool dry_run)
 {
-  constexpr int kVecs     = kLaneBytes / (VecLen * sizeof(SumsT));
-  const IdxT lanes_needed = ceildiv<IdxT>(ncols, IdxT{kVecs * VecLen});
-  int lc                  = 1;
-  while (lc < WarpSize && lc < lanes_needed) {
-    lc *= 2;
-  }
-  const IdxT n_tiles   = ceildiv<IdxT>(ncols, IdxT{kVecs * VecLen} * lc);
+  constexpr int kVecs  = kLaneBytes / (VecLen * sizeof(SumsT));
   const IdxT max_items = nkeys + ceildiv<IdxT>(nrows, chunk);
   // Row lanes per group: about kCsrRowsAhead rows per lane for the mean item length.
   const IdxT mean_rows = std::min<IdxT>(chunk, ceildiv<IdxT>(nrows, nkeys));
@@ -1207,19 +1310,18 @@ void rrbk_csr(DataIteratorT d_A,
       chunk /= 2;
     }
   }
-  rmm::device_uvector<uint32_t> keys(batch_rows, st), keys_alt(batch_rows, st);
-  rmm::device_uvector<uint32_t> row_ids(batch_rows, st), row_ids_alt(batch_rows, st);
-  cub::DoubleBuffer<uint32_t> keys_db(keys.data(), keys_alt.data());
-  cub::DoubleBuffer<uint32_t> row_ids_db(row_ids.data(), row_ids_alt.data());
+  cub::DoubleBuffer<uint32_t> keys_db(nullptr, nullptr);
+  cub::DoubleBuffer<uint32_t> row_ids_db(nullptr, nullptr);
   const int end_bit      = rrbk_key_bits(nkeys);
   std::size_t sort_bytes = 0, scan_bytes = 0;
   RAFT_CUDA_TRY(cub::DeviceRadixSort::SortPairs(
     nullptr, sort_bytes, keys_db, row_ids_db, static_cast<int>(batch_rows), 0, end_bit, st));
-  rmm::device_uvector<IdxT> off(nkeys + 1, st);
-  rmm::device_uvector<uint64_t> cnt(nkeys + 1, st), cnt_off(nkeys + 1, st);
-  RAFT_CUDA_TRY(cub::DeviceScan::ExclusiveSum(
-    nullptr, scan_bytes, cnt.data(), cnt_off.data(), static_cast<int64_t>(nkeys) + 1, st));
-  rmm::device_buffer tmp(std::max(sort_bytes, scan_bytes), st);
+  RAFT_CUDA_TRY(cub::DeviceScan::ExclusiveSum(nullptr,
+                                              scan_bytes,
+                                              static_cast<uint64_t*>(nullptr),
+                                              static_cast<uint64_t*>(nullptr),
+                                              static_cast<int64_t>(nkeys) + 1,
+                                              st));
 
   constexpr int kVecLen = 16 / sizeof(SumsT);
   constexpr bool kIsPlainPointer =
@@ -1229,17 +1331,53 @@ void rrbk_csr(DataIteratorT d_A,
     vectorized = ncols % kVecLen == 0 && lda % kVecLen == 0 && raft::is_aligned(d_A, 16) &&
                  raft::is_aligned(d_sums, 16);
   }
-  const bool narrow_rows = ncols * sizeof(SumsT) < 32 * WarpSize;
+  const bool narrow_rows     = ncols * sizeof(SumsT) < 32 * WarpSize;
+  const IdxT values_per_lane = (narrow_rows ? 16 : 32) / sizeof(SumsT);
+  const IdxT lanes_needed    = ceildiv<IdxT>(ncols, values_per_lane);
+  int lc                     = 1;
+  while (lc < WarpSize && lc < lanes_needed) {
+    lc *= 2;
+  }
+  const IdxT n_tiles = ceildiv<IdxT>(ncols, values_per_lane * lc);
   // Each multi-item key has more than `chunk` rows, so it has fewer than 2 * len / chunk items.
   const IdxT max_parts = 2 * ceildiv<IdxT>(batch_rows, chunk);
-  rmm::device_uvector<SumsT> partials(max_parts * ncols, st);
-  const IdxT max_tiles = ceildiv<IdxT>(ncols, IdxT{kVecLen});
-  rmm::device_uvector<unsigned> counters(nkeys * max_tiles, st);
+
+  // One allocation retains the caller's memory resource and avoids synchronizing it for each
+  // temporary. Keep the CUB and array addresses aligned as separate allocations would be.
+  std::size_t scratch_bytes = 0;
+  auto reserve              = [&](std::size_t bytes) {
+    const auto offset = raft::alignTo<std::size_t>(scratch_bytes, 256);
+    scratch_bytes     = offset + bytes;
+    return offset;
+  };
+  const auto row_bytes       = sizeof(uint32_t) * batch_rows;
+  const auto keys_offset     = reserve(row_bytes);
+  const auto keys_alt_offset = reserve(row_bytes);
+  const auto rows_offset     = reserve(row_bytes);
+  const auto rows_alt_offset = reserve(row_bytes);
+  const auto bounds_offset   = reserve(sizeof(IdxT) * (nkeys + 1));
+  const auto counts_offset   = reserve(sizeof(uint64_t) * (nkeys + 1));
+  const auto scan_offset     = reserve(sizeof(uint64_t) * (nkeys + 1));
+  const auto partials_offset = reserve(sizeof(SumsT) * max_parts * ncols);
+  const auto counters_offset = reserve(sizeof(unsigned) * nkeys * n_tiles);
+  const auto tmp_offset      = reserve(std::max(sort_bytes, scan_bytes));
+  rmm::device_buffer storage(scratch_bytes, st);
+  auto* scratch     = static_cast<char*>(storage.data());
+  auto* keys        = reinterpret_cast<uint32_t*>(scratch + keys_offset);
+  auto* keys_alt    = reinterpret_cast<uint32_t*>(scratch + keys_alt_offset);
+  auto* row_ids     = reinterpret_cast<uint32_t*>(scratch + rows_offset);
+  auto* row_ids_alt = reinterpret_cast<uint32_t*>(scratch + rows_alt_offset);
+  auto* off         = reinterpret_cast<IdxT*>(scratch + bounds_offset);
+  auto* cnt         = reinterpret_cast<uint64_t*>(scratch + counts_offset);
+  auto* cnt_off     = reinterpret_cast<uint64_t*>(scratch + scan_offset);
+  auto* partials    = reinterpret_cast<SumsT*>(scratch + partials_offset);
+  auto* counters    = reinterpret_cast<unsigned*>(scratch + counters_offset);
+  auto* tmp         = scratch + tmp_offset;
 
   for (IdxT batch_start = 0; batch_start < nrows; batch_start += batch_rows) {
     const IdxT n_batch_rows = std::min<IdxT>(batch_rows, nrows - batch_start);
-    keys_db                 = cub::DoubleBuffer<uint32_t>(keys.data(), keys_alt.data());
-    row_ids_db              = cub::DoubleBuffer<uint32_t>(row_ids.data(), row_ids_alt.data());
+    keys_db                 = cub::DoubleBuffer<uint32_t>(keys, keys_alt);
+    row_ids_db              = cub::DoubleBuffer<uint32_t>(row_ids, row_ids_alt);
     raft::launch_kernel({st, 0, dry_run},
                         dim3(static_cast<uint32_t>(ceildiv<IdxT>(n_batch_rows, 256))),
                         dim3(256),
@@ -1249,14 +1387,8 @@ void rrbk_csr(DataIteratorT d_A,
                         keys_db.Current(),
                         row_ids_db.Current());
     if (!dry_run) {
-      RAFT_CUDA_TRY(cub::DeviceRadixSort::SortPairs(tmp.data(),
-                                                    sort_bytes,
-                                                    keys_db,
-                                                    row_ids_db,
-                                                    static_cast<int>(n_batch_rows),
-                                                    0,
-                                                    end_bit,
-                                                    st));
+      RAFT_CUDA_TRY(cub::DeviceRadixSort::SortPairs(
+        tmp, sort_bytes, keys_db, row_ids_db, static_cast<int>(n_batch_rows), 0, end_bit, st));
     }
     raft::launch_kernel({st, 0, dry_run},
                         dim3(static_cast<uint32_t>(ceildiv<IdxT>(nkeys + 1, 256))),
@@ -1266,13 +1398,13 @@ void rrbk_csr(DataIteratorT d_A,
                         n_batch_rows,
                         nkeys,
                         chunk,
-                        max_tiles,
-                        off.data(),
-                        cnt.data(),
-                        counters.data());
+                        n_tiles,
+                        off,
+                        cnt,
+                        counters);
     if (!dry_run) {
       RAFT_CUDA_TRY(cub::DeviceScan::ExclusiveSum(
-        tmp.data(), scan_bytes, cnt.data(), cnt_off.data(), static_cast<int64_t>(nkeys) + 1, st));
+        tmp, scan_bytes, cnt, cnt_off, static_cast<int64_t>(nkeys) + 1, st));
     }
     const auto batch_A     = d_A + batch_start * lda;
     const WeightT* batch_w = d_weights != nullptr ? d_weights + batch_start : nullptr;
@@ -1283,14 +1415,16 @@ void rrbk_csr(DataIteratorT d_A,
                                     lda,
                                     batch_w,
                                     row_ids_db.Current(),
-                                    off.data(),
-                                    cnt_off.data(),
+                                    off,
+                                    cnt_off,
                                     n_batch_rows,
                                     nkeys,
                                     ncols,
                                     chunk,
-                                    partials.data(),
-                                    counters.data(),
+                                    lc,
+                                    n_tiles,
+                                    partials,
+                                    counters,
                                     d_sums,
                                     st,
                                     dry_run);
@@ -1299,14 +1433,16 @@ void rrbk_csr(DataIteratorT d_A,
                                     lda,
                                     batch_w,
                                     row_ids_db.Current(),
-                                    off.data(),
-                                    cnt_off.data(),
+                                    off,
+                                    cnt_off,
                                     n_batch_rows,
                                     nkeys,
                                     ncols,
                                     chunk,
-                                    partials.data(),
-                                    counters.data(),
+                                    lc,
+                                    n_tiles,
+                                    partials,
+                                    counters,
                                     d_sums,
                                     st,
                                     dry_run);
