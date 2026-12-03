@@ -19,6 +19,10 @@ Independent GB300 comparisons used 20 cold-cache samples per variant and case. A
 
 For weighted FP64 at 10,000 keys and four columns, uniform keys took 791 µs with separate bucket buffers, 318 µs with the packed allocation, 273 µs on the previous fork and 23 µs upstream. In a second paired run, encoding the coarse key and row index together reduced the packed implementation from 275 to 252 µs, against 24 µs upstream. [Ablation medians and output-hash checks](results/gb300-2026-12-03/narrow-ablation-medians.csv)
 
+On the weighted FP32 Zipf case at 10,000 keys and four columns, Nsight Systems measured 674 µs in the vectorized bin updates and 5.7 µs in finalization. Nsight Compute measured 83% achieved warp occupancy, 36.1 GB/s of DRAM traffic and L2 throughput of 2.43% of peak averaged across instances, with the busiest instance at 82.0%. The distribution across L2 instances is consistent with many resident warps contending on very few counter addresses.
+
+On the GB300, the first combined implementation produced bit-identical centroids for three complete fits at every training shape. Reduction outputs matched a separate native build on an RTX 1000 Ada (`sm_89`) for all 56 sampled combinations of shape, precision, distribution, and weighting. [Training repeatability](results/gb300-2026-12-03/initial-training-repeatability.csv) · [Cross-device reduction fingerprints](results/gb300-2026-12-03/initial-cross-device-digests.csv)
+
 ## Previous three-way comparison
 
 The three-way run paired the upstream baseline, the reviewed PR head, and the candidate on one GB300 (`sm_103`, Ubuntu 26.04 ARM64, CUDA 13.5.37, driver 615.71.09). It collected 45,495 unprofiled samples across 777 cases. The harness documents the inputs and timing method, and the case medians provide elapsed milliseconds for all three builds and the candidate's two runtime ratios. [Benchmark method](README.md) · [Case medians](gb300-case-medians.csv)
