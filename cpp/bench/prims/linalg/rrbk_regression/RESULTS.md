@@ -5,6 +5,22 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Four-column FP32 bins and FP64 coarse buckets, December 3
+
+The first combined implementation exceeded the 10% time budget in **343 of 777 cases**. The previous fork exceeded the budget in 332 cases in a separate sweep. Both comparisons use the same GB300 and upstream commit `b74966fb`. The combined run paired the baseline with the new kernels, alternating build order across 777 shuffled shapes and collecting 30,330 unprofiled samples. All 752 reductions matched their warm-up output hashes on the last timed repetition, and all 52 CUDA tests at this checkpoint passed. [FP32 implementation](https://github.com/bdice/raft/commit/d660e611) · [FP64 implementation](https://github.com/bdice/raft/commit/156346fb) · [All case medians](results/gb300-2026-12-03/initial-medians.csv)
+
+| Grid | Cases | Above 1.10× upstream | Geometric mean time / upstream | Worst time / upstream |
+|---|---:|---:|---:|---:|
+| [cuML reduction](results/gb300-2026-12-03/initial-cuml.png) | 512 | 249 | 0.898× | 1.789× |
+| [cuVS reduction](results/gb300-2026-12-03/initial-cuvs.png) | 240 | 82 | 1.013× | 13.308× |
+| [Balanced training and B100 review](results/gb300-2026-12-03/initial-training.png) | 25 | 12 | 1.142× | 1.934× |
+
+Independent GB300 comparisons used 20 cold-cache samples per variant and case. At 10,000 keys and four columns, the weighted FP32 uniform case took 224 µs on the previous fork, 181 µs with just the bin layout, 166 µs with just aligned vector loads, and 201 µs with both. Weighted Zipf at the same shape took 197, 286, 450 and 807 µs respectively. Upstream took 19 µs uniform and 224 µs Zipf. Both FP32 changes together made the skewed case substantially slower.
+
+For weighted FP64 at 10,000 keys and four columns, uniform keys took 791 µs with separate bucket buffers, 318 µs with the packed allocation, 273 µs on the previous fork and 23 µs upstream. In a second paired run, encoding the coarse key and row index together reduced the packed implementation from 275 to 252 µs, against 24 µs upstream. [Ablation medians and output-hash checks](results/gb300-2026-12-03/narrow-ablation-medians.csv)
+
+## Previous three-way comparison
+
 The three-way run paired the upstream baseline, the reviewed PR head, and the candidate on one GB300 (`sm_103`, Ubuntu 26.04 ARM64, CUDA 13.5.37, driver 615.71.09). It collected 45,495 unprofiled samples across 777 cases. The harness documents the inputs and timing method, and the case medians provide elapsed milliseconds for all three builds and the candidate's two runtime ratios. [Benchmark method](README.md) · [Case medians](gb300-case-medians.csv)
 
 The original two-way reproduction measured a 0.84× geometric mean training speedup for the reviewed head. The historical B100 figure reports a 0.83× geometric mean across the same grid. At 10,000 clusters and 128 features the review reported 0.53× and the reproduction measured 0.58×. At 1,000 clusters and 128 features those speedups were 1.83× and 2.23×. The device and input protocol differ, so the performance gate uses the same-device upstream timings. [Historical B100 results](https://github.com/NVIDIA/raft/pull/3208#pullrequestreview-6097244639)

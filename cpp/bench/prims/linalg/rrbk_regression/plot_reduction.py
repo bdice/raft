@@ -23,6 +23,8 @@ def main():
     parser.add_argument("--grid", choices=("cuml", "cuvs"), required=True)
     parser.add_argument("--base", default="base")
     parser.add_argument("--candidate", default="pr")
+    parser.add_argument("--base-label", help="baseline name shown in the figure")
+    parser.add_argument("--candidate-label", help="candidate name shown in the figure")
     parser.add_argument("--gpu", default="Colossus")
     args = parser.parse_args()
 
@@ -117,7 +119,8 @@ def main():
     grid_label = {"cuml": "cuML", "cuvs": "cuVS"}[args.grid]
     figure.suptitle(
         f"{grid_label} reduction grid · {args.gpu}\n"
-        f"{args.candidate} ÷ {args.base} median time · {failures}/{len(ratios)} cases exceed 1.10×"
+        f"{args.candidate_label or args.candidate} ÷ {args.base_label or args.base} median time"
+        f" · {failures}/{len(ratios)} cases exceed 1.10×"
     )
     figure.savefig(args.output, dpi=180, facecolor="white")
     plt.close(figure)
