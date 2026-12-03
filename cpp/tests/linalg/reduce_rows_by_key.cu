@@ -559,6 +559,64 @@ TEST(ReduceRowsByKey, ExactBinsRoundingAndNaNs)
   }
 }
 
+template <typename T>
+void check_narrow_bucket_edges()
+{
+  raft::resources handle;
+  const auto stream   = resource::get_cuda_stream(handle).get();
+  constexpr int nkeys = 10003;
+  // The occupied coarse buckets include exactly 1023, 1024 and 1025 rows.
+  const std::vector<int> lengths{1023, 1024, 1025, 7169};
+  const std::vector<uint32_t> ids{127, 128, 383, nkeys - 1};
+  std::vector<uint32_t> keys;
+  for (int i = 0; i < lengths.back(); ++i) {
+    for (size_t b = 0; b < lengths.size(); ++b) {
+      if (i < lengths[b]) { keys.push_back(ids[b]); }
+    }
+  }
+  const int rows = static_cast<int>(keys.size());
+  rmm::device_uvector<uint32_t> dk(keys.size(), stream);
+  raft::update_device(dk.data(), keys.data(), keys.size(), stream);
+  for (const auto [cols, stride] : {std::pair{1, 1}, std::pair{4, 4}, std::pair{4, 7}}) {
+    std::vector<T> input(static_cast<size_t>(rows) * stride, std::numeric_limits<T>::quiet_NaN());
+    std::vector<T> weights(rows);
+    std::vector<T> expected(nkeys * cols, T(3));
+    for (int i = 0; i < rows; ++i) {
+      weights[i] = (i % 2) ? T(-0.25) : T(0.5);
+      for (int c = 0; c < cols; ++c) {
+        input[i * stride + c] = static_cast<T>((i + 3 * c) % 11 - 5);
+        expected[keys[i] * cols + c] += input[i * stride + c] * weights[i];
+      }
+    }
+    rmm::device_uvector<T> data(input.size(), stream), dw(weights.size(), stream),
+      sums(expected.size(), stream);
+    raft::update_device(data.data(), input.data(), input.size(), stream);
+    raft::update_device(dw.data(), weights.data(), weights.size(), stream);
+    std::vector<T> initial(expected.size(), T(3)), actual(expected.size());
+    for (int repeat = 0; repeat < 3; ++repeat) {
+      raft::update_device(sums.data(), initial.data(), initial.size(), stream);
+      detail::reduce_rows_by_key(data.data(),
+                                 stride,
+                                 dk.data(),
+                                 dw.data(),
+                                 static_cast<char*>(nullptr),
+                                 rows,
+                                 cols,
+                                 nkeys,
+                                 sums.data(),
+                                 stream,
+                                 false);
+      raft::update_host(actual.data(), sums.data(), actual.size(), stream);
+      resource::sync_stream(handle, stream);
+      ASSERT_EQ(std::memcmp(actual.data(), expected.data(), actual.size() * sizeof(T)), 0)
+        << "cols=" << cols << " stride=" << stride << " repeat=" << repeat;
+    }
+  }
+}
+
+TEST(ReduceRowsByKey, NarrowFP32BucketEdges) { check_narrow_bucket_edges<float>(); }
+TEST(ReduceRowsByKey, NarrowFP64BucketEdges) { check_narrow_bucket_edges<double>(); }
+
 TEST(ReduceRowsByKeyDryRun, Allocations)
 {
   raft::resources handle;

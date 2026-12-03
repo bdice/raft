@@ -8,6 +8,8 @@
 #include <raft/core/resource/cuda_stream.hpp>
 #include <raft/util/cudart_utils.hpp>
 
+#include <rmm/device_uvector.hpp>
+
 #include <cuda_profiler_api.h>
 
 #include <cuvs/cluster/kmeans.hpp>
@@ -33,10 +35,26 @@ __global__ void fill_uniform(float* data, uint64_t size, uint64_t seed)
   }
 }
 
+__global__ void compare_centroids(const float* current,
+                                  const float* expected,
+                                  int64_t size,
+                                  unsigned* mismatch)
+{
+  const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+  for (int64_t i = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x; i < size;
+       i += stride) {
+    if (__float_as_uint(current[i]) != __float_as_uint(expected[i])) {
+      atomicOr(mismatch, 1u);
+      return;
+    }
+  }
+}
+
 int main(int argc, char** argv)
 {
-  if (argc != 7) {
-    std::cerr << "usage: benchmark ROWS FEATURES CLUSTERS ITERS SEED REPETITIONS\n";
+  const bool verify = argc == 8 && std::string(argv[7]) == "--verify";
+  if (argc != 7 && !verify) {
+    std::cerr << "usage: benchmark ROWS FEATURES CLUSTERS ITERS SEED REPETITIONS [--verify]\n";
     return 2;
   }
   try {
@@ -61,7 +79,13 @@ int main(int argc, char** argv)
     cuvs::cluster::kmeans::balanced_params params;
     params.n_iters = iterations;
 
-    const bool capture = std::getenv("RAFT_PROFILE") != nullptr;
+    const bool capture  = std::getenv("RAFT_PROFILE") != nullptr;
+    const int64_t count = centroids.size();
+    rmm::device_uvector<float> reference(verify ? count : 0, stream);
+    rmm::device_uvector<unsigned> mismatch(verify ? 1 : 0, stream);
+    if (verify) {
+      RAFT_CUDA_TRY(cudaMemsetAsync(mismatch.data(), 0, sizeof(unsigned), stream.get()));
+    }
     for (int repetition = -1; repetition < repetitions; ++repetition) {
       if (capture && repetition >= 0) { RAFT_CUDA_TRY(cudaProfilerStart()); }
       const auto start = std::chrono::steady_clock::now();
@@ -70,10 +94,29 @@ int main(int argc, char** argv)
       const auto elapsed =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
       if (capture && repetition >= 0) { RAFT_CUDA_TRY(cudaProfilerStop()); }
+      if (verify) {
+        if (repetition < 0) {
+          RAFT_CUDA_TRY(cudaMemcpyAsync(reference.data(),
+                                        centroids.data_handle(),
+                                        count * sizeof(float),
+                                        cudaMemcpyDeviceToDevice,
+                                        stream.get()));
+        } else {
+          compare_centroids<<<4096, 256, 0, stream.get()>>>(
+            centroids.data_handle(), reference.data(), count, mismatch.data());
+          RAFT_CUDA_TRY(cudaPeekAtLastError());
+        }
+        raft::resource::sync_stream(resources);
+      }
       if (repetition >= 0) {
         std::cout << rows << ',' << features << ',' << clusters << ',' << iterations << ',' << seed
                   << ',' << repetition << ',' << std::setprecision(12) << elapsed << std::endl;
       }
+    }
+    if (verify) {
+      unsigned changed = 0;
+      RAFT_CUDA_TRY(cudaMemcpy(&changed, mismatch.data(), sizeof(changed), cudaMemcpyDeviceToHost));
+      if (changed) { throw std::runtime_error("centroid bits differ between repeated fits"); }
     }
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
