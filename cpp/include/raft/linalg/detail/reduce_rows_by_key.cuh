@@ -381,6 +381,42 @@ DI unsigned rrbk_nonfinite_flags(unsigned bits)
   return (bits & 0x7fffffu) != 0 ? kBinsNaN : ((bits >> 31) ? kBinsNegInf : kBinsPosInf);
 }
 
+template <typename IdxT>
+DI void rrbk_add_bin(float x,
+                     unsigned long long* acc,
+                     IdxT stride,
+                     unsigned* nonfinite,
+                     IdxT output,
+                     rrbk_bins_plan pl)
+{
+  const auto lo_mask = (1ull << pl.bw) - 1;
+  const unsigned u   = __float_as_uint(x);
+  const unsigned e   = (u >> 23) & 0xffu;
+  // Merge classifications with an order-independent operation and canonicalize any NaN.
+  if (e == 0xffu) {
+    const auto flags = rrbk_nonfinite_flags(u);
+    if (rrbk_pack_nonfinite(pl)) {
+      atomicOr(acc + (pl.nbins - 1) * stride, static_cast<unsigned long long>(flags));
+    } else {
+      atomicOr(nonfinite + output, flags);
+    }
+    return;
+  }
+  const unsigned long long m = (u & 0x7fffffu) | (e != 0 ? 0x800000u : 0u);
+  if (m == 0) { return; }
+  const int l                 = static_cast<int>(e != 0 ? e : 1u) - 1 + pl.off;
+  const int b                 = l / pl.bw;
+  const unsigned long long v  = m << (l - b * pl.bw);
+  const unsigned long long lo = v & lo_mask;
+  const unsigned long long hi = v >> pl.bw;
+  const bool neg              = (u >> 31) != 0;
+  if (lo != 0) { atomicAdd(acc + b * stride, neg ? 0ull - lo : lo); }
+  if (hi != 0) {
+    const auto high = (b + 1 == pl.nbins - 1 && rrbk_pack_nonfinite(pl)) ? hi << 3 : hi;
+    atomicAdd(acc + (b + 1) * stride, neg ? 0ull - high : high);
+  }
+}
+
 /**
  * Adds every rounded product x = a * w as an exact integer: its mantissa shifted to its exponent
  * and split across at most two int64 bins. Integer addition is associative, so the order of the
@@ -394,6 +430,8 @@ RAFT_KERNEL __launch_bounds__(kBinsBlock) rrbk_bins_add_kernel(DataIteratorT d_A
                                                                IdxT nrows,
                                                                IdxT ncols,
                                                                int lc_log2,
+                                                               IdxT key_stride,
+                                                               IdxT bin_stride,
                                                                rrbk_bins_plan pl,
                                                                unsigned long long* acc,
                                                                unsigned* nonfinite)
@@ -402,39 +440,46 @@ RAFT_KERNEL __launch_bounds__(kBinsBlock) rrbk_bins_add_kernel(DataIteratorT d_A
   const IdxT groups = static_cast<IdxT>(gridDim.x) * (blockDim.x >> lc_log2);
   const IdxT g0 =
     static_cast<IdxT>(blockIdx.x) * (blockDim.x >> lc_log2) + (threadIdx.x >> lc_log2);
-  const int c0                     = threadIdx.x & (lc - 1);
-  const unsigned long long lo_mask = (1ull << pl.bw) - 1;
+  const int c0 = threadIdx.x & (lc - 1);
   for (IdxT i = g0; i < nrows; i += groups) {
     const IdxT key           = static_cast<IdxT>(d_keys[i]);
     const float w            = rrbk_weight<float>(d_weights, i);
-    unsigned long long* base = acc + key * pl.nbins * ncols;
+    unsigned long long* base = acc + key * key_stride;
     for (IdxT c = c0; c < ncols; c += lc) {
-      const float x    = __fmul_rn(static_cast<float>(d_A[i * lda + c]), w);
-      const unsigned u = __float_as_uint(x);
-      const unsigned e = (u >> 23) & 0xffu;
-      // Merge classifications with an order-independent operation and canonicalize any NaN.
-      if (e == 0xffu) {
-        const auto flags = rrbk_nonfinite_flags(u);
-        if (rrbk_pack_nonfinite(pl)) {
-          atomicOr(base + (pl.nbins - 1) * ncols + c, static_cast<unsigned long long>(flags));
-        } else {
-          atomicOr(nonfinite + key * ncols + c, flags);
-        }
-        continue;
-      }
-      const unsigned long long m = (u & 0x7fffffu) | (e != 0 ? 0x800000u : 0u);
-      if (m == 0) { continue; }
-      const int l                 = static_cast<int>(e != 0 ? e : 1u) - 1 + pl.off;
-      const int b                 = l / pl.bw;
-      const unsigned long long v  = m << (l - b * pl.bw);
-      const unsigned long long lo = v & lo_mask;
-      const unsigned long long hi = v >> pl.bw;
-      const bool neg              = (u >> 31) != 0;
-      if (lo != 0) { atomicAdd(base + b * ncols + c, neg ? 0ull - lo : lo); }
-      if (hi != 0) {
-        const auto high = (b + 1 == pl.nbins - 1 && rrbk_pack_nonfinite(pl)) ? hi << 3 : hi;
-        atomicAdd(base + (b + 1) * ncols + c, neg ? 0ull - high : high);
-      }
+      const float x     = __fmul_rn(static_cast<float>(d_A[i * lda + c]), w);
+      const IdxT output = key * ncols + c;
+      rrbk_add_bin(x, base + c, bin_stride, nonfinite, output, pl);
+    }
+  }
+}
+
+/** Each aligned row supplies four columns and shares one key and weight across them. */
+template <typename KeysIteratorT, typename WeightT, typename IdxT>
+RAFT_KERNEL __launch_bounds__(kBinsBlock) rrbk_bins_add_four_kernel(const float* input,
+                                                                    IdxT lda,
+                                                                    KeysIteratorT keys,
+                                                                    const WeightT* weights,
+                                                                    IdxT nrows,
+                                                                    IdxT key_stride,
+                                                                    IdxT bin_stride,
+                                                                    rrbk_bins_plan pl,
+                                                                    unsigned long long* acc,
+                                                                    unsigned* flags)
+{
+  const IdxT step = static_cast<IdxT>(gridDim.x) * blockDim.x;
+  for (IdxT i = static_cast<IdxT>(blockIdx.x) * blockDim.x + threadIdx.x; i < nrows; i += step) {
+    const IdxT key       = static_cast<IdxT>(keys[i]);
+    const auto row       = *reinterpret_cast<const float4*>(input + i * lda);
+    const float values[] = {row.x, row.y, row.z, row.w};
+    const float weight   = rrbk_weight<float>(weights, i);
+#pragma unroll
+    for (int c = 0; c < 4; ++c) {
+      rrbk_add_bin(__fmul_rn(values[c], weight),
+                   acc + key * key_stride + c,
+                   bin_stride,
+                   flags,
+                   key * 4 + c,
+                   pl);
     }
   }
 }
@@ -445,6 +490,8 @@ RAFT_KERNEL rrbk_bins_finish_kernel(const unsigned long long* acc,
                                     const unsigned* nonfinite,
                                     IdxT nkeys,
                                     IdxT ncols,
+                                    IdxT key_stride,
+                                    IdxT bin_stride,
                                     rrbk_bins_plan pl,
                                     float* d_sums)
 {
@@ -452,8 +499,8 @@ RAFT_KERNEL rrbk_bins_finish_kernel(const unsigned long long* acc,
   const IdxT i           = static_cast<IdxT>(blockIdx.x) * blockDim.x + threadIdx.x;
   if (i >= nkeys * ncols) { return; }
   const IdxT key              = i / ncols;
-  const unsigned long long* p = acc + key * pl.nbins * ncols + (i - key * ncols);
-  auto high                   = static_cast<long long>(p[(pl.nbins - 1) * ncols]);
+  const unsigned long long* p = acc + key * key_stride + (i - key * ncols);
+  auto high                   = static_cast<long long>(p[(pl.nbins - 1) * bin_stride]);
   const float previous        = d_sums[i];
   unsigned flags;
   if (rrbk_pack_nonfinite(pl)) {
@@ -475,9 +522,10 @@ RAFT_KERNEL rrbk_bins_finish_kernel(const unsigned long long* acc,
   unsigned long long bins[kMaxBins];
   int first = pl.nbins;
   for (int b = 0; b < pl.nbins; ++b) {
-    const long long t = (b == pl.nbins - 1 ? high : static_cast<long long>(p[b * ncols])) + carry;
-    carry             = t >> pl.bw;
-    bins[b]           = static_cast<unsigned long long>(t) & mask;
+    const long long t =
+      (b == pl.nbins - 1 ? high : static_cast<long long>(p[b * bin_stride])) + carry;
+    carry   = t >> pl.bw;
+    bins[b] = static_cast<unsigned long long>(t) & mask;
     if (bins[b] != 0 && first == pl.nbins) { first = b; }
   }
   d_sums[i] = previous + rrbk_round_bins(bins, first, carry, pl);
@@ -507,22 +555,53 @@ void rrbk_bins(DataIteratorT d_A,
   while ((IdxT{1} << lc_log2) < std::min<IdxT>(ncols, 32)) {
     ++lc_log2;
   }
-  const auto grid = static_cast<uint32_t>(
-    std::min<IdxT>(ceildiv<IdxT>(nrows, kBinsBlock >> lc_log2), kBinsMaxGrid));
-  raft::launch_kernel({st, 0, dry_run},
-                      dim3(grid),
-                      dim3(kBinsBlock),
-                      rrbk_bins_add_kernel<DataIteratorT, KeysIteratorT, WeightT, IdxT>,
-                      d_A,
-                      lda,
-                      d_weights,
-                      d_keys,
-                      nrows,
-                      ncols,
-                      lc_log2,
-                      pl,
-                      acc,
-                      nonfinite);
+  // Storing the four-column accumulator by exponent places the commonly updated bins together.
+  const bool by_bin     = ncols == 4;
+  const IdxT key_stride = by_bin ? ncols : pl.nbins * ncols;
+  const IdxT bin_stride = by_bin ? nkeys * ncols : ncols;
+  bool vectorized       = false;
+  if constexpr (std::is_same_v<DataIteratorT, const float*> ||
+                std::is_same_v<DataIteratorT, float*>) {
+    vectorized = ncols == 4 && lda % 4 == 0 && raft::is_aligned(d_A, 16);
+    if (vectorized) {
+      const auto blocks =
+        static_cast<uint32_t>(std::min<IdxT>(ceildiv<IdxT>(nrows, kBinsBlock), kBinsMaxGrid));
+      raft::launch_kernel({st, 0, dry_run},
+                          dim3(blocks),
+                          dim3(kBinsBlock),
+                          rrbk_bins_add_four_kernel<KeysIteratorT, WeightT, IdxT>,
+                          static_cast<const float*>(d_A),
+                          lda,
+                          d_keys,
+                          d_weights,
+                          nrows,
+                          key_stride,
+                          bin_stride,
+                          pl,
+                          acc,
+                          nonfinite);
+    }
+  }
+  if (!vectorized) {
+    const auto grid = static_cast<uint32_t>(
+      std::min<IdxT>(ceildiv<IdxT>(nrows, kBinsBlock >> lc_log2), kBinsMaxGrid));
+    raft::launch_kernel({st, 0, dry_run},
+                        dim3(grid),
+                        dim3(kBinsBlock),
+                        rrbk_bins_add_kernel<DataIteratorT, KeysIteratorT, WeightT, IdxT>,
+                        d_A,
+                        lda,
+                        d_weights,
+                        d_keys,
+                        nrows,
+                        ncols,
+                        lc_log2,
+                        key_stride,
+                        bin_stride,
+                        pl,
+                        acc,
+                        nonfinite);
+  }
   raft::launch_kernel({st, 0, dry_run},
                       dim3(static_cast<uint32_t>(ceildiv<IdxT>(nkeys * ncols, 256))),
                       dim3(256),
@@ -531,6 +610,8 @@ void rrbk_bins(DataIteratorT d_A,
                       static_cast<const unsigned*>(nonfinite),
                       nkeys,
                       ncols,
+                      key_stride,
+                      bin_stride,
                       pl,
                       d_sums);
 }
