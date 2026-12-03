@@ -1,0 +1,42 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# GB300 results for RAFT #3208
+
+The three-way run paired the upstream baseline, the reviewed PR head, and the candidate on one GB300 (`sm_103`, Ubuntu 26.04 ARM64, CUDA 13.5.37, driver 615.71.09). It collected 45,495 unprofiled samples across 777 cases. The harness documents the inputs and timing method, and the case medians provide elapsed milliseconds for all three builds and the candidate's two runtime ratios. [Benchmark method](README.md) · [Case medians](gb300-case-medians.csv)
+
+The original two-way reproduction measured a 0.84× geometric mean training speedup for the reviewed head. The historical B100 figure reports a 0.83× geometric mean across the same grid. At 10,000 clusters and 128 features the review reported 0.53× and the reproduction measured 0.58×. At 1,000 clusters and 128 features those speedups were 1.83× and 2.23×. The device and input protocol differ, so the performance gate uses the same-device upstream timings. [Historical B100 results](https://github.com/NVIDIA/raft/pull/3208#pullrequestreview-6097244639)
+
+## Performance gate
+
+The candidate failed the per-case 10% upstream gate in 332 of 777 cases. The reviewed head exceeded it in 429 cases in the same run. Ratios use each build's median elapsed time. Lower values are faster.
+
+| Grid | Cases | Reviewed ÷ upstream, geomean | Candidate ÷ upstream, geomean | Candidate ÷ reviewed, geomean | Reviewed above 1.10× upstream | Candidate above 1.10× upstream |
+|---|---:|---:|---:|---:|---:|---:|
+| cuML reduction | 512 | 0.968× | 0.904× | 0.934× | 262 | 240 |
+| cuVS reduction | 240 | 1.438× | 0.986× | 0.686× | 154 | 81 |
+| Balanced training | 25 | 1.196× | 1.121× | 0.938× | 13 | 11 |
+
+At 10,000 clusters and 3,072 features, the fit took 695 ms upstream, 1,488 ms on the reviewed head, and 1,274 ms on the candidate. The greatest reduction slowdown versus upstream was the weighted uniform FP64 case at 10,000 keys and four columns. It took 0.0235 ms upstream, 0.634 ms on the reviewed head, and 0.283 ms on the candidate.
+
+The final full run had nine cases above 1.10× the reviewed head. Controlled rechecks covered those nine plus 13 flagged by the preceding full run. Each used two rounds of 20 timed reductions with the build order reversed. Three cases exceeded 1.10× in these rechecks. They were all unweighted Zipf reductions.
+
+| Grid | Type | Keys | Columns | Candidate ÷ reviewed |
+|---|---|---:|---:|---:|
+| cuML | FP64 | 16 | 100 | 1.139× |
+| cuML | FP32 | 128 | 32 | 1.130× |
+| cuVS | FP32 | 10,000 | 4 | 1.229× |
+
+## Numerical checks
+
+All 50 CUDA tests in `reduce_rows_by_key.cu` passed, including the added midpoint, subnormal, and canonical NaN checks. The stand-alone validation also passed its long-double reference checks for signed cancellation, skew and empty keys. The FP32 bin path rounds the exact sum of rounded products directly to binary32 and encodes NaN and infinity flags with order-independent integer operations. All 752 reduction cases had matching warm-up and last-sample hashes on the GB300. Cross-device and end-to-end fit bitwise reproducibility remain unmeasured.
+
+## Profiling findings
+
+- The 10,000-cluster, 3,072-feature fit spent 162.1 ms in CSR offsets in the reviewed head and 12.3 ms after the CSR layout change. These are summed GPU kernel times from Nsight Systems. The candidate allocates counters for the actual tile count, clears them with coalesced stores, and shares adjacent offsets within each warp.
+- The longest fit was 100,000 clusters by 1,536 features. The candidate took 4.20 s against 5.11 s on the reviewed head and 3.31 s upstream. Its CSR offsets fell from 568.3 ms to 25.0 ms in the profile. The fused nearest-neighbor kernel then accounted for 78% of candidate GPU kernel time.
+- The weighted FP32 reductions at 10 keys and 3,072 columns took about 4.7 ms. The privatized accumulation kernel accounted for 99.8% of candidate GPU kernel time in the uniform case, with almost the same kernel time as the reviewed head.
+- The FP64 reduction at 10,000 keys and one column dropped from 10 allocation and free pairs to one after packing CSR scratch. Radix sort used 36% of the reviewed GPU kernel time at this shape. A separate FP64 exact-bin prototype improved some uniform cases and slowed skewed cases. The candidate uses CSR for these FP64 cases.
+- An intermediate FP32 bin implementation crossed 1 MiB of scratch for 1,000 keys and 16 columns. The `cudaMalloc` call took 0.285 ms on the reviewed head and 2.225 ms on that intermediate build. It took 0.169 ms after packing the three nonfinite flags into the top accumulator limb. The four affected cases came within 1.3% of the reviewed head on the first targeted recheck.
