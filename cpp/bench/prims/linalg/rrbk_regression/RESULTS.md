@@ -5,6 +5,20 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Indexed FP64 reduction at sixteen columns
+
+**755/777 cases met the 10% upstream limit.** This isolated implementation uses a sampled exponent interval for large reductions. It checks the exponent of every term and replays exceptions with exact arithmetic. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round15-indexed-medians.csv) · [All timings](results/gb300-2026-12-03/round15-indexed-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round15-indexed-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round15-indexed-cuml.png) | 512/512 | 0.722× | 1.085× | [Ada and GB10](results/gb300-2026-12-03/round15-indexed-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round15-indexed-cuvs.png) | 219/240 | 0.680× | 4.363× | [Ada and GB10](results/gb300-2026-12-03/round15-indexed-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round15-indexed-training.png) | 24/25 | 0.931× | 1.169× | [B100 and H100](results/gb300-2026-12-03/round15-indexed-training.png) |
+
+The largest slowdown was the weighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 118.9 µs versus 27.2 µs upstream.
+
+The targeted run also checked 38 uniform and Zipf cases spanning both sides of the 768-rows-per-key threshold. For one million weighted uniform rows, the indexed result was 114.66 µs, the preceding fork was 204.93 µs, and upstream was 67.17 µs. All 330 active observations matched the independent rounded-product reference. All 240 observations below the threshold matched the preceding fork. [Source patch, 2,850 native timings and cross-device checks](results/gb300-2026-12-03/fp64-c16-cutoff-g2-evidence.zip)
+
 ## Narrow unweighted FP64 launch change
 
 **754/777 cases met the 10% upstream limit.** This isolated change clears the output and carry storage in one launch and uses a 128-block cooperative finalizer on the selected unweighted shapes. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round15-launch-medians.csv) · [All timings](results/gb300-2026-12-03/round15-launch-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round15-launch-build.zip)
