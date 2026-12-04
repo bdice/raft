@@ -17,8 +17,14 @@ SPDX-License-Identifier: Apache-2.0
 
 The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 150.3 µs versus 26.2 µs upstream.
 
+<!-- round10-recheck -->
+Four fresh, order-balanced rounds repeated all 27 cases initially above 1.06× upstream. The pooled medians exceeded the 10% limit for 0 of 0 rechecked cuML reductions, 26 of 27 cuVS reductions and 0 of 0 balanced fits. [Per-round medians](results/gb300-2026-12-03/round10-recheck-medians.csv) · [Fresh samples](results/gb300-2026-12-03/round10-recheck-samples.csv.gz)
+
 <!-- round10-direct-checks -->
 The tenth build produced the same fingerprints on the GB300 and Ada for all 752 reductions. The Ada materialized 720 inputs and generated the remaining 32 full-size inputs on demand. The native unit build passed 72 tests. All 752 native reductions matched their sweep fingerprint in five additional byte-for-byte comparisons. The tenth build also reproduced the complete centroid arrays over three fits at all 25 shapes on the GB300. [Numerical checks and exact test source](results/gb300-2026-12-03/round10-direct-checks.zip)
+
+<!-- round10-workspace -->
+A separate public-API experiment measured 18 narrow shapes with 20 repetitions per arm and an explicit caller-owned RAFT workspace. For weighted FP32 with 10,000 uniform keys and one column, the isolated default, workspace and upstream medians were 29.30, 23.20 and 19.07 µs. With four columns they were 45.74, 37.50 and 19.66 µs. Setup time is recorded separately. All candidate arms produced identical bytes in every case. The retained arena materially affected the paired default timing, so the isolated process medians are used here. The 777-case gate above uses the default API. [Workspace heatmap](results/gb300-2026-12-03/round10-workspace.png) · [Workspace timings](results/gb300-2026-12-03/round10-workspace-medians.csv) · [Raw samples, source and API checks](results/gb300-2026-12-03/round10-workspace-evidence.zip)
 
 ## Ninth full sweep
 
@@ -34,6 +40,9 @@ The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys an
 
 <!-- round9-components -->
 At 100 uniform keys and 128 columns, unweighted FP32 fell from 666.7 to 480.0 µs with the checked key-panel accessor. At 10,000 uniform keys and 16 columns, weighted FP64 fell from 180.6 to 147.0 µs with sharded accumulators for frequent keys. Upstream took 66.2 µs. The 24 targeted outputs matched their isolated native implementations. The compact FP32 update also checks the full label width in both accumulation and replay. [Targeted cases](results/gb300-2026-12-03/round9-component-medians.csv) · [Independent checks and individual timings](results/gb300-2026-12-03/round9-component-checks.zip)
+
+<!-- round9-recheck -->
+Four fresh, order-balanced rounds repeated all 32 cases initially above 1.06× upstream. The pooled medians exceeded the 10% limit for 0 of 1 rechecked cuML reductions, 27 of 30 cuVS reductions and 0 of 1 balanced fits. [Per-round medians](results/gb300-2026-12-03/round9-recheck-medians.csv) · [Fresh samples](results/gb300-2026-12-03/round9-recheck-samples.csv.gz)
 
 <!-- round9-direct-checks -->
 The ninth build produced the same fingerprints on the GB300 and Ada for all 752 reductions. The Ada materialized 720 inputs and generated the remaining 32 full-size inputs on demand. The native unit build passed 71 tests. All 752 native reductions matched their sweep fingerprint in five additional byte-for-byte comparisons. The ninth build also reproduced the complete centroid arrays over three fits at all 25 shapes on the GB300. [Numerical checks and exact test source](results/gb300-2026-12-03/round9-direct-checks.zip)
@@ -176,7 +185,7 @@ The fixed modular code matched all 80 public-API oracle cases on both the GB300 
 
 ## Nsight kernel measurements
 
-The archive includes 31 GB300 scenarios with original Nsight Systems and Compute reports and their CSV exports. Times in this section come from instrumented captures. The heatmap gates use independent, unprofiled CUDA-event timings. [Native reports with SHA-256 manifest](results/gb300-2026-12-03/nsight-reports.tar.gz) · [Systems breakdown](results/gb300-2026-12-03/nsight-systems-summary.csv) · [Compute counters](results/gb300-2026-12-03/nsight-compute-summary.csv)
+The archive includes 35 GB300 scenarios with original Nsight Systems and Compute reports and their CSV exports. Times in this section come from instrumented captures. The heatmap gates use independent, unprofiled CUDA-event timings. [Native reports with SHA-256 manifest](results/gb300-2026-12-03/nsight-reports.tar.gz) · [Systems breakdown](results/gb300-2026-12-03/nsight-systems-summary.csv) · [Compute counters](results/gb300-2026-12-03/nsight-compute-summary.csv)
 
 At 10,000 keys and four weighted FP64 columns, upstream launched one scatter kernel. Systems measured 18.08 µs and Compute measured 2.37 TB/s of DRAM traffic on uniform keys. At 64 weighted FP32 columns the third-sweep CSR gather alone took 75.4 µs, with another 65.0 µs across the sort, offset, scan and input-preparation kernels. Compute measured 3.83 TB/s in the gather. The paired unprofiled upstream time at this width is about 74 µs. Improving only the host allocation would leave the gather and sorting work on the GPU.
 
@@ -189,6 +198,10 @@ At 10,000 uniform keys, the 16-column weighted FP32 row-certificate scatter took
 On weighted inputs with 10,000 uniform keys, the four-column FP64 cooperative kernel took 56.96 µs, the 16-column FP32 grouped scatter took 62.72 µs, and the 16-column FP64 cooperative kernel took 149.92 µs.
 
 With 100 uniform keys and 128 weighted FP32 columns, the original `rrbk_c128_panel_partials` and integrated `rrbk_key_panel_partials` took 360.55 µs and 641.76 µs in matched Systems captures. Both used a 128 × 5 × 1 grid, 96-thread blocks, 8 × 1 × 1 CTA clusters and 30,720 bytes of dynamic shared memory per block. Compute and the Systems SQLite launch records agree on that geometry and on 64 versus 69 registers per thread. Compute measured 1.46 versus 0.82 TB/s of DRAM traffic, with active warps at about 20% of peak in both captures. The integrated replay kernel took 1.54 µs. Both reductions produced fingerprint `4823fb481e7e4260`. [SQLite captures, `query.sql`, full mangled symbols and SHA-256 manifest](results/gb300-2026-12-03/nsight-panel-launch-evidence.zip)
+
+At 10,000 uniform keys and 16 weighted FP64 columns, the round-nine scatter took 99.26 µs and the integer-rounding isolate took 92.06 µs in Systems. Compute measured 101.25 and 94.94 µs, with about 93% active warps in both captures. The paired unprofiled medians were 149.44 and 140.56 µs against 67.17 µs upstream. Both builds produced fingerprint `177baf1b778d79d0`.
+
+With the same key count and width, the round-nine unweighted FP32 bins used 66.34 µs for scatter, 8.13 µs for finalization and 4.58 µs across device clears. Its paired end-to-end median was 152.56 µs against 26.22 µs upstream. The separate weighted FP32 distributed-shared-memory trial spent 380.93 µs in its clustered kernel and 7.97 µs in the two remaining kernels. Compute confirmed 512-thread CTAs in eight-CTA clusters, 160,000 bytes of dynamic shared memory per CTA and 25.0% of peak active warps. Its paired unprofiled median was 466.42 µs against 27.23 µs upstream. [C16 kernel breakdown, launch geometry and build hashes](results/gb300-2026-12-03/nsight-c16-comparison.csv)
 
 A separate scatter control used the same million rows, weights, keys and four columns with output storage allocated before timing. On uniform keys, native FP32 vector atomics took 17.06 µs. Integer64 atomics took 35.49 µs with one thread per row and 19.07 µs with one thread per element. On Zipf those three times were 223.90, 797.36 and 174.59 µs. The control includes clearing the output and issuing the scatter. The end-to-end RAFT timings also include any workspace, conversion and deterministic finalization. [All 560 scatter samples, seven operations and exact source](results/gb300-2026-12-03/four-column-atomic-control.zip)
 
