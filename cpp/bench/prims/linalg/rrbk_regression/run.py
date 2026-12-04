@@ -3,10 +3,13 @@
 
 import argparse
 import csv
+import hashlib
 import itertools
 import json
 import math
+import os
 import random
+import re
 import subprocess
 from collections import defaultdict
 from dataclasses import asdict, dataclass
@@ -40,6 +43,19 @@ RESULT_FIELDS = (
     "warmup_digest",
     "measured_digest",
 )
+TIMING_RESULT_FIELDS = (*RESULT_FIELDS, "last_timed_digest")
+RUN_ENVIRONMENT = (
+    "CUDA_VISIBLE_DEVICES",
+    "CUDA_DEVICE_ORDER",
+    "CUDA_MODULE_LOADING",
+    "LD_LIBRARY_PATH",
+    "LD_PRELOAD",
+    "RAFT_PROFILE",
+)
+
+
+def valid_digest(value):
+    return value is not None and re.fullmatch(r"[0-9a-fA-F]{16}", value) is not None
 
 
 def cases(
@@ -129,7 +145,7 @@ def measure(case, binaries, variant, repetitions):
             first = last = ""
         elif case.grid != "training" and len(fields) == 4:
             repetition, elapsed, first, last = fields
-            if not (len(first) == len(last) == 16):
+            if not (valid_digest(first) and valid_digest(last)):
                 continue
         else:
             continue
@@ -144,6 +160,77 @@ def measure(case, binaries, variant, repetitions):
     return samples
 
 
+def binary_digest(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def run_provenance(args):
+    gpu_inventory = subprocess.run(
+        [
+            "nvidia-smi",
+            "--query-gpu=index,uuid,pci.bus_id,name,driver_version",
+            "--format=csv,noheader,nounits",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    if not gpu_inventory or any(len(line.split(",")) < 5 for line in gpu_inventory):
+        raise ValueError("nvidia-smi did not report a GPU inventory")
+    prefixes = set()
+    if any(grid != "training" for grid in args.grids):
+        prefixes.add("reduction")
+    if "training" in args.grids:
+        prefixes.add("bench")
+    binaries = [
+        f"{prefix}-{variant}" for prefix in sorted(prefixes) for variant in args.variants
+    ]
+    return {
+        "format": 1,
+        "gpu_inventory": gpu_inventory,
+        "environment": {name: os.environ.get(name) for name in RUN_ENVIRONMENT},
+        "binary_sha256": {
+            name: binary_digest(args.binaries / name) for name in binaries
+        },
+        "settings": {
+            name: getattr(args, name)
+            for name in (
+                "variants",
+                "grids",
+                "reduction_rows",
+                "training_rows",
+                "reduction_repeats",
+                "training_repeats",
+                "iterations",
+                "seed",
+            )
+        },
+    }
+
+
+def check_resume(output, provenance):
+    manifest = output.with_name(output.name + ".manifest.json")
+    if manifest.exists():
+        with manifest.open(encoding="utf-8") as source:
+            previous = json.load(source)
+        if previous != provenance:
+            raise ValueError(
+                f"Benchmark provenance differs from {manifest}. Use a new output file."
+            )
+        return
+    if output.exists() and output.stat().st_size != 0:
+        raise ValueError(
+            f"Cannot resume {output} without {manifest}. Use a new output file."
+        )
+    with manifest.open("x", encoding="utf-8") as destination:
+        json.dump(provenance, destination, indent=2, sort_keys=True)
+        destination.write("\n")
+
+
 def run(args):
     order = list(
         cases(
@@ -156,6 +243,7 @@ def run(args):
     )
     random.Random(args.seed).shuffle(order)
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    check_resume(args.output, run_provenance(args))
     existing = defaultdict(set)
     if args.output.exists():
         with args.output.open(newline="") as source:
@@ -168,7 +256,7 @@ def run(args):
     with args.output.open("a", newline="") as output:
         writer = csv.writer(output)
         if not output.tell():
-            writer.writerow((*CASE_FIELDS, *RESULT_FIELDS))
+            writer.writerow((*CASE_FIELDS, *TIMING_RESULT_FIELDS))
         for index, case in enumerate(order):
             repetitions = (
                 args.training_repeats
@@ -199,7 +287,7 @@ def run(args):
                     failures += 1
                     continue
                 writer.writerows(
-                    (*values, variant, *sample)
+                    (*values, variant, *sample, sample[-1])
                     for sample in samples
                     if sample[0] not in existing[key]
                 )
@@ -209,11 +297,20 @@ def run(args):
 
 def compare(args):
     timings = defaultdict(lambda: defaultdict(dict))
-    digests = defaultdict(lambda: defaultdict(set))
+    digests = defaultdict(lambda: defaultdict(dict))
+    # Legacy timing files have no sidecar. Accept their run settings when
+    # they are consistent across a grid, including custom row counts and seeds.
+    grid_settings = defaultdict(set)
+    fixed_fields = ("grid", "dtype", "distribution", "weighting", "keys", "columns")
+    observed_shapes = defaultdict(set)
     with args.output.open(newline="") as source:
         for row in csv.DictReader(source):
+            if row["grid"] not in GRIDS:
+                raise ValueError(f"Unknown timing grid {row['grid']}")
             key = tuple(row[field] for field in CASE_FIELDS)
             variant = row["variant"]
+            grid_settings[row["grid"]].add((row["rows"], row["iterations"], row["seed"]))
+            observed_shapes[row["grid"]].add(tuple(row[field] for field in fixed_fields))
             elapsed = float(row["milliseconds"])
             repetition = int(row["repetition"])
             if not math.isfinite(elapsed) or elapsed <= 0 or repetition < 0:
@@ -223,10 +320,15 @@ def compare(args):
                     f"Duplicate timing sample for {key}, {variant}, {repetition}"
                 )
             timings[key][variant][repetition] = elapsed
-            if row["measured_digest"]:
-                digests[key][variant].update(
-                    (row["warmup_digest"], row["measured_digest"])
-                )
+            warmup = row.get("warmup_digest")
+            last = row.get("last_timed_digest", row.get("measured_digest"))
+            if "last_timed_digest" in row and "measured_digest" in row:
+                if last != row["measured_digest"]:
+                    raise ValueError(
+                        f"Conflicting last-timed hashes for {key}, {variant}, {repetition}"
+                    )
+            if valid_digest(warmup) and valid_digest(last):
+                digests[key][variant][repetition] = (warmup.lower(), last.lower())
     summary = {}
     for grid in GRIDS:
         minimum = (
@@ -241,32 +343,58 @@ def compare(args):
                 continue
             fields = dict(zip(CASE_FIELDS, key))
             if not all(
-                set(range(minimum)) <= variants[name].keys()
+                set(range(minimum)) == variants[name].keys()
                 for name in (args.base, args.candidate)
             ):
                 missing.append(fields)
                 continue
             baseline_ms = median(variants[args.base].values())
             candidate_ms = median(variants[args.candidate].values())
+            endpoints_agree = None
+            last_matches_pr = None
+            missing_hashes = []
+            if grid != "training":
+                endpoints = digests[key]
+                missing_hashes = [
+                    name
+                    for name in (args.base, args.candidate)
+                    if endpoints[name].keys() != variants[name].keys()
+                ]
+                if args.candidate not in missing_hashes:
+                    candidate_hashes = set(
+                        itertools.chain.from_iterable(endpoints[args.candidate].values())
+                    )
+                    endpoints_agree = len(candidate_hashes) == 1
+                    if (
+                        endpoints["pr"]
+                        and endpoints["pr"].keys() == variants["pr"].keys()
+                    ):
+                        last_matches_pr = (
+                            {last for _, last in endpoints[args.candidate].values()}
+                            == {last for _, last in endpoints["pr"].values()}
+                        )
             comparisons.append(
                 {
                     **fields,
                     "time_ratio": candidate_ms / baseline_ms,
                     "baseline_ms": baseline_ms,
                     "candidate_ms": candidate_ms,
-                    "repeatable": len(digests[key][args.candidate]) <= 1,
-                    "same_as_pr": (
-                        digests[key][args.candidate] == digests[key]["pr"]
-                        if digests[key]["pr"]
-                        else None
-                    ),
+                    "warmup_and_last_timed_agree": endpoints_agree,
+                    "last_timed_matches_pr": last_matches_pr,
+                    "missing_timing_hashes": missing_hashes,
                 }
             )
         comparisons.sort(key=lambda entry: entry["time_ratio"], reverse=True)
-        expected = sum(1 for _ in cases((grid,)))
+        expected_shapes = {
+            tuple(str(getattr(case, field)) for field in fixed_fields)
+            for case in cases((grid,))
+        }
         summary[grid] = {
             "compared": len(comparisons),
-            "expected": expected,
+            "expected": len(expected_shapes),
+            "unexpected_shapes": sorted(observed_shapes[grid] - expected_shapes),
+            "missing_shapes": sorted(expected_shapes - observed_shapes[grid]),
+            "mixed_settings": len(grid_settings[grid]) > 1,
             "unpaired": missing,
             "geomean_time_ratio": math.exp(
                 sum(math.log(x["time_ratio"]) for x in comparisons)
@@ -275,9 +403,14 @@ def compare(args):
             if comparisons
             else None,
             "over_1.10": [x for x in comparisons if x["time_ratio"] > 1.10],
-            "not_repeatable": [x for x in comparisons if not x["repeatable"]],
-            "different_from_pr": [
-                x for x in comparisons if x["same_as_pr"] is False
+            "missing_timing_hashes": [
+                x for x in comparisons if x["missing_timing_hashes"]
+            ],
+            "endpoint_hash_mismatches": [
+                x for x in comparisons if x["warmup_and_last_timed_agree"] is False
+            ],
+            "last_timed_differs_from_pr": [
+                x for x in comparisons if x["last_timed_matches_pr"] is False
             ],
             "worst": comparisons[:10],
             "slowest": sorted(
@@ -291,9 +424,13 @@ def compare(args):
         args.gate
         and any(
             value["compared"] != value["expected"]
+            or value["unexpected_shapes"]
+            or value["missing_shapes"]
+            or value["mixed_settings"]
             or value["unpaired"]
             or value["over_1.10"]
-            or value["not_repeatable"]
+            or value["missing_timing_hashes"]
+            or value["endpoint_hash_mismatches"]
             for value in summary.values()
         )
     )
@@ -326,7 +463,7 @@ def main():
     check.add_argument(
         "--gate",
         action="store_true",
-        help="Fail on incomplete coverage, unstable output or >10%% slowdown",
+        help="Fail on incomplete coverage, invalid endpoint hashes or >10%% slowdown",
     )
     args = parser.parse_args()
     return args.handler(args)
