@@ -5,6 +5,16 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Clustered partial sums and short training reductions
+
+The GB300 small-key experiment met the 10% limit for **501 of 512 cuML cases**. Its geometric mean time was 0.740× upstream. All 512 full-size reductions repeated and matched an independent RTX 1000 Ada build bit for bit. This sweep used the eight-block cluster fold whenever its uncompressed temporary exceeded 1 MiB. All 11 misses used a 16 KiB table per block: FP32 at 64 keys × 64 columns and FP64 at 32 × 64 or 64 × 32. The worst was weighted uniform FP64 at 64 × 32, at 480.4 µs versus 238.4 µs upstream. [GB300 heatmap](results/gb300-2026-12-03/small-key-cuml.png) · [Published RTX 6000 Ada and GB10 comparison](results/gb300-2026-12-03/small-key-cuml-history.png) · [Cross-device fingerprints](results/gb300-2026-12-03/small-key-fingerprints.csv)
+
+The shared row-list implementation in commit `cb296de5` met the limit in 18 of 25 full training fits. The reviewed PR met it in 12 of 25 in the same run. Extending the shared lists to wider inputs reduced the 1,000-cluster, 1,536-feature fit to 260.6 ms versus 288.5 ms upstream, and the 1,000-cluster, 3,072-feature fit to 414.0 ms versus 425.1 ms. At 100,000 clusters and 1,536 features, the wider dispatch still took 5.49 s versus 4.25 s. Each timing is the median of five complete fits. [All 25 fits and both review GPUs](results/gb300-2026-12-03/row-list-training.png) · [Full-grid training samples](results/gb300-2026-12-03/row-list-training.csv.gz) · [Targeted width comparisons](results/gb300-2026-12-03/row-list-ablations.csv)
+
+Nsight Systems counted 672 short row-list reductions in the 1,000-cluster, 768-feature fit. Their combined GPU time was 43.64 ms, or 25.2% of kernel time. The fused nearest-neighbor kernel accounted for 48.1%. Nsight Compute measured one row-list launch at 69.86 µs, 56 registers per thread, 15.8% achieved warp occupancy and 1.42 TB/s of DRAM traffic. The unprofiled fit and reduction timings determine performance-gate status. [Nsight Systems kernel and API summaries](results/gb300-2026-12-03/nsys.csv) · [Nsight Compute counters and units](results/gb300-2026-12-03/ncu.csv)
+
+The ablation archive includes the unprofiled samples, per-grid gate counts, and exact source patches for 60 measured variants. Each patch was reapplied to the recorded base commit and its SHA-256 checked against the compiled header. It includes the full 512-case small-key sweep. [Ablation data and source patches](results/gb300-2026-12-03/ablations.zip)
+
 ## Second full sweep, December 3
 
 **711 of 777 cases met the 10% upstream limit.** This paired GB300 sweep took 20 cold-cache samples per reduction and five complete fits per training shape. The revised kernels use fixed dense-row partitions for small key counts, compact exact FP32 bins, packed FP64 coarse-key sorting, and scratch-free reductions for short, wide training inputs. All changes are in RAFT. [Case medians](results/gb300-2026-12-03/round2-medians.csv) · [30,330 raw samples](results/gb300-2026-12-03/round2-timings.csv.gz)
