@@ -5,6 +5,20 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## CUDA device-link fix
+
+**756/777 cases met the 10% upstream limit.** This sweep measures the corrected public CUDA headers alongside upstream using the original RAFT API. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round14-rdc-medians.csv) · [All timings](results/gb300-2026-12-03/round14-rdc-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round14-rdc-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round14-rdc-cuml.png) | 511/512 | 0.720× | 4.402× | [Ada and GB10](results/gb300-2026-12-03/round14-rdc-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round14-rdc-cuvs.png) | 220/240 | 0.689× | 4.191× | [Ada and GB10](results/gb300-2026-12-03/round14-rdc-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round14-rdc-training.png) | 25/25 | 0.905× | 1.079× | [B100 and H100](results/gb300-2026-12-03/round14-rdc-training.png) |
+
+The largest slowdown in this sweep was the unweighted Zipf FP64 reduction at 32 keys and 4 columns. It took 161.7 µs versus 36.7 µs upstream. The preceding build took 35.9 µs versus 38.0 µs on this shape. The arithmetic is identical in both builds. [Preceding case medians](results/gb300-2026-12-03/round14-medians.csv)
+
+The source changes internal linkage on five implementation kernels in four headers. Two CUDA translation units including the public API previously failed to device-link with five duplicate definitions. The corrected executable linked on GB300 and Ada and reproduced every output twice for three public calls. All 752 reduction fingerprints in this sweep matched the preceding combined sweep. [CUDA device-link diagnostics, source and output checks](results/gb300-2026-12-03/round14-rdc-two-translation-units.zip)
+
 ## Combined 16-column FP32 and sorted-label changes
 
 **754/777 cases met the 10% upstream limit.** This build combines the sampled FP32 dispatch at 768 to 1,536 keys and 16 columns with the sorted-label correction. All timings use the original RAFT API. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round14-medians.csv) · [All timings](results/gb300-2026-12-03/round14-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round14-build.zip)

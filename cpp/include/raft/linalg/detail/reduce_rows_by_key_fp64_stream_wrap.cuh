@@ -427,7 +427,7 @@ DI void classify_cell(unsigned cell, unsigned cells, double* output, digit_t* ma
   broad[cell] = 0;
 }
 
-RAFT_KERNEL classify(unsigned cells, double* output, digit_t* map, digit_t* broad,
+static __global__ void classify(unsigned cells, double* output, digit_t* map, digit_t* broad,
                       const unsigned* active, unsigned* count)
 {
   if (*active != 0) {

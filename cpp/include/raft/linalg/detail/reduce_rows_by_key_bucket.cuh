@@ -93,7 +93,7 @@ RAFT_KERNEL make_sort_input(KeyIt input, int rows, int row_bits, uint32_t* packe
 
 // One CTA can locate every coarse boundary and scan all tile counts, including the final
 // sentinel. BlockScan sees counts in logical bucket order, including zeros for empty buckets.
-RAFT_KERNEL build_bucket_plan(
+static __global__ void build_bucket_plan(
   const uint32_t* packed_rows, int rows, int row_bits, int buckets, int* starts,
   int* tile_starts, unsigned* extreme, unsigned extreme_words)
 {

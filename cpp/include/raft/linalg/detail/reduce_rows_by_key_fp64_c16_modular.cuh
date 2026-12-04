@@ -82,7 +82,7 @@ RAFT_KERNEL histogram(KeyIt keys, unsigned rows, unsigned key_count, unsigned* p
 
 // The order of slot assignment is immaterial. A key has one fixed slot
 // for all columns and phases. At most rows / (kColdLimit + 1) qualify.
-RAFT_KERNEL assign_hot(unsigned* population_and_slot, unsigned key_count, unsigned* next_slot)
+static __global__ void assign_hot(unsigned* population_and_slot, unsigned key_count, unsigned* next_slot)
 {
   const unsigned key = blockIdx.x * blockDim.x + threadIdx.x;
   if (key >= key_count) { return; }

@@ -165,7 +165,7 @@ RAFT_KERNEL scatter(const float* data,
   }
 }
 
-RAFT_KERNEL clear_active(unsigned long long* words,
+static __global__ void clear_active(unsigned long long* words,
                          unsigned* heads,
                          const unsigned* tags,
                          unsigned cells)
@@ -220,7 +220,7 @@ struct directory_finish {
   }
 };
 
-RAFT_KERNEL finish_directory(directory_finish<false> finish,
+static __global__ void finish_directory(directory_finish<false> finish,
                              const unsigned* heads,
                              unsigned cells,
                              rrbk_bins_plan plan,
