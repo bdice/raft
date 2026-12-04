@@ -6,6 +6,7 @@
 #pragma once
 
 #include "reduce_rows_by_key_bucket.cuh"
+#include "reduce_rows_by_key_fixed_residual.cuh"
 
 #include <raft/core/detail/macros.hpp>
 #include <raft/core/error.hpp>
@@ -2551,6 +2552,8 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
   constexpr bool kIsDoublePointer =
     std::is_same_v<DataIteratorT, const double*> || std::is_same_v<DataIteratorT, double*>;
   if constexpr (std::is_same_v<SumsT, double> && kIsDoublePointer) {
+    if (rrbk_fixed_residual::try_reduce(static_cast<const double*>(d_A), ld, d_keys, d_weights,
+          m, n, k, d_sums, st, reset_sums, dry_run)) { return; }
     if (rrbk_bucket::try_reduce(
           static_cast<const double*>(d_A), ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run)) {
       return;

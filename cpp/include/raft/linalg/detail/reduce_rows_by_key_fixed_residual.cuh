@@ -1,0 +1,515 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#pragma once
+
+#include <raft/core/detail/macros.hpp>
+#include <raft/util/cuda_utils.cuh>
+#include <raft/util/cudart_utils.hpp>
+
+#include <rmm/device_buffer.hpp>
+
+#include <cuda/atomic>
+
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+
+namespace raft::linalg::detail::rrbk_exact_double {
+
+using digit_t = unsigned long long;
+
+constexpr int kMaxRows = 4'000'000;
+constexpr int kMinKeys = 512;
+constexpr int kMaxKeys = 65'536;
+constexpr int kDigitBits = 40;
+constexpr digit_t kDigitMask = (digit_t{1} << kDigitBits) - 1;
+constexpr digit_t kSign = digit_t{1} << 63;
+constexpr digit_t kFraction = (digit_t{1} << 52) - 1;
+constexpr digit_t kInfinity = digit_t{2047} << 52;
+constexpr digit_t kQuietNaN = kInfinity | (digit_t{1} << 51);
+constexpr int kFullBins = 54;
+static_assert(kFullBins * kDigitBits > 2098 + 22);
+
+enum : unsigned { kPositiveInf = 1, kNegativeInf = 2, kNaN = 4 };
+
+__device__ __forceinline__ digit_t bits_of(double value)
+{
+  return static_cast<digit_t>(__double_as_longlong(value));
+}
+
+__device__ __forceinline__ double value_of(digit_t bits)
+{
+  return __longlong_as_double(static_cast<long long>(bits));
+}
+
+__device__ __forceinline__ int exponent_of(digit_t bits)
+{
+  return static_cast<int>((bits >> 52) & 2047u);
+}
+
+__device__ __forceinline__ unsigned nonfinite_flag(digit_t bits)
+{
+  if ((bits & kFraction) != 0) { return kNaN; }
+  return (bits & kSign) != 0 ? kNegativeInf : kPositiveInf;
+}
+
+// Split an integer into base-2^40 digits without shifting any 64-bit word by 64 or more.
+// Signed additions use two's-complement unsigned representation for exact modular atomics.
+template <class Add>
+__device__ __forceinline__ void add_shifted(digit_t magnitude,
+                                           int shift,
+                                           bool negative,
+                                           Add add)
+{
+  if (magnitude == 0) { return; }
+  int index = shift / kDigitBits;
+  const int offset = shift % kDigitBits;
+  const int capacity = kDigitBits - offset;
+  const auto first = (magnitude & ((digit_t{1} << capacity) - 1)) << offset;
+  if (first != 0) { add(index, negative ? digit_t{0} - first : first); }
+  magnitude >>= capacity;
+  while (magnitude != 0) {
+    const auto part = magnitude & kDigitMask;
+    ++index;
+    if (part != 0) { add(index, negative ? digit_t{0} - part : part); }
+    magnitude >>= kDigitBits;
+  }
+}
+
+template <class Add>
+__device__ __forceinline__ unsigned add_product(digit_t bits, Add add)
+{
+  const int exponent = exponent_of(bits);
+  if (exponent == 2047) { return nonfinite_flag(bits); }
+  const auto mantissa = (bits & kFraction) | (exponent == 0 ? 0 : digit_t{1} << 52);
+  add_shifted(mantissa, exponent == 0 ? 0 : exponent - 1, (bits & kSign) != 0, add);
+  return 0;
+}
+
+__device__ __forceinline__ void inject_hot(digit_t value, int shift, digit_t* digits)
+{
+  const bool negative = (value & kSign) != 0;
+  add_shifted(negative ? digit_t{0} - value : value, shift, negative,
+              [&](int index, digit_t addend) { digits[index] += addend; });
+}
+
+__device__ __forceinline__ digit_t extract_bits(const digit_t* digits, int start, int count)
+{
+  digit_t value = 0;
+  int filled = 0;
+  while (filled < count) {
+    const int offset = start % kDigitBits;
+    const int available = kDigitBits - offset;
+    const int remaining = count - filled;
+    const int size = available < remaining ? available : remaining;
+    const auto limb = (digits[start / kDigitBits] >> offset) & ((digit_t{1} << size) - 1);
+    value |= limb << filled;
+    start += size;
+    filled += size;
+  }
+  return value;
+}
+
+template <int N>
+__device__ __forceinline__ double round_bins(digit_t* digits, int origin)
+{
+  long long carry = 0;
+  for (int index = 0; index < N; ++index) {
+    const long long signed_digit = static_cast<long long>(digits[index]) + carry;
+    carry = signed_digit >> kDigitBits;
+    digits[index] = static_cast<digit_t>(signed_digit) & kDigitMask;
+  }
+  const bool negative = carry < 0;
+  if (negative) {
+    digit_t one = 1;
+    for (int index = 0; index < N; ++index) {
+      const auto limb = (digits[index] ^ kDigitMask) + one;
+      digits[index] = limb & kDigitMask;
+      one = limb >> kDigitBits;
+    }
+  }
+  int top = N - 1;
+  while (top >= 0 && digits[top] == 0) {
+    --top;
+  }
+  if (top < 0) { return 0.0; }
+  const digit_t sign = negative ? kSign : 0;
+  int highest_local = top * kDigitBits + 63 - __clzll(digits[top]);
+  int highest = origin + highest_local;
+  if (highest < 52) {
+    // The minimum input unit is already one binary64 subnormal. There is no discarded bit.
+    return value_of(sign | (extract_bits(digits, 0, highest_local + 1) << origin));
+  }
+  digit_t significand = 0;
+  if (highest_local <= 52) {
+    significand = extract_bits(digits, 0, highest_local + 1) << (52 - highest_local);
+  } else {
+    const int shift = highest_local - 52;
+    significand = extract_bits(digits, shift, 53);
+    const int guard_index = shift - 1;
+    const int guard_limb = guard_index / kDigitBits;
+    const int guard_offset = guard_index % kDigitBits;
+    const auto guard_word = digits[guard_limb];
+    if (((guard_word >> guard_offset) & 1) != 0) {
+      bool sticky = (guard_word & ((digit_t{1} << guard_offset) - 1)) != 0;
+      for (int index = 0; index < guard_limb && !sticky; ++index) {
+        sticky = digits[index] != 0;
+      }
+      if (sticky || (significand & 1) != 0) { ++significand; }
+      if (significand == (digit_t{1} << 53)) {
+        significand >>= 1;
+        ++highest;
+      }
+    }
+  }
+  const int exponent = highest - 51;
+  if (exponent >= 2047) { return value_of(sign | kInfinity); }
+  return value_of(sign | (static_cast<digit_t>(exponent) << 52) | (significand & kFraction));
+}
+
+__device__ __forceinline__ void add_to_output(double* destination,
+                                             double finite_delta,
+                                             unsigned special)
+{
+  const double previous = *destination;
+  if ((special & kNaN) != 0 || (special & (kPositiveInf | kNegativeInf)) ==
+                                 (kPositiveInf | kNegativeInf)) {
+    *destination = value_of(kQuietNaN);
+    return;
+  }
+  if (special == 0 && (bits_of(previous) & ~kSign) == kInfinity) {
+    // A finite total that overflows only at final rounding does not cancel existing infinity.
+    return;
+  }
+  const double delta = special == 0 ? finite_delta
+                       : (special & kNegativeInf) != 0 ? value_of(kSign | kInfinity)
+                                                        : value_of(kInfinity);
+  const double sum = __dadd_rn(previous, delta);
+  *destination = (bits_of(sum) & ~kSign) > kInfinity ? value_of(kQuietNaN) : sum;
+}
+
+__device__ __forceinline__ digit_t magnitude(double x) { return bits_of(x) & ~kSign; }
+
+// RN FastTwoSum. Explicit magnitude ordering satisfies its |a| >= |b| precondition.
+// PTX atom.add.f64 is RN-even and the global FTZ exception applies to atom.add.f32.
+// Therefore sum is exactly the value written by the atomic that returned old, even if
+// another thread updated the accumulator since. Check all potentially nonfinite steps.
+__device__ __forceinline__ bool atomic_residual(double old, double input, double& remainder)
+{
+  const auto old_magnitude = magnitude(old);
+  const auto input_magnitude = magnitude(input);
+  if (old_magnitude >= kInfinity || input_magnitude >= kInfinity) { return false; }
+  if (old_magnitude == 0 || input_magnitude == 0) {
+    remainder = 0.0;
+    return true;
+  }
+  const double a = old_magnitude < input_magnitude ? input : old;
+  const double b = old_magnitude < input_magnitude ? old : input;
+  const double sum = __dadd_rn(a, b);
+  const double b_rounded = __dsub_rn(sum, a);
+  remainder = __dsub_rn(b, b_rounded);
+  return magnitude(sum) < kInfinity && magnitude(b_rounded) < kInfinity &&
+         magnitude(remainder) < kInfinity;
+}
+
+__device__ __forceinline__ bool marked(const unsigned* bitmap, unsigned index)
+{
+  return (bitmap[index >> 5] & (1u << (index & 31))) != 0;
+}
+
+__device__ __forceinline__ void mark_seen(unsigned* bitmap, unsigned key)
+{
+  const unsigned bit = 1u << (key & 31);
+  auto* address = bitmap + (key >> 5);
+  cuda::atomic_ref<unsigned, cuda::thread_scope_device> word(*address);
+  if ((word.load(cuda::memory_order_relaxed) & bit) == 0) { atomicOr(address, bit); }
+}
+
+__device__ __forceinline__ void mark_fallback(unsigned* bitmap, unsigned cell)
+{
+  atomicOr(bitmap + (cell >> 5), 1u << (cell & 31));
+}
+
+template <typename Weight>
+__device__ __forceinline__ double rounded_product(const double* matrix,
+                                                   int64_t lda,
+                                                   int row,
+                                                   int col,
+                                                   const Weight* weights)
+{
+  const double value = matrix[static_cast<int64_t>(row) * lda + col];
+  return weights == nullptr ? value : __dmul_rn(value, static_cast<double>(weights[row]));
+}
+
+}  // namespace raft::linalg::detail::rrbk_exact_double
+
+namespace raft::linalg::detail::rrbk_fixed_residual {
+
+namespace exact = rrbk_exact_double;
+using exact::digit_t;
+
+// Algebraically exact on every cell that fits these gates. A smaller quantum
+// captures finer residuals, at the cost of hitting the per-term signed bound sooner.
+constexpr int kFractionBits = 88;
+constexpr int kQuantumShift = 1074 - kFractionBits;
+constexpr double kScale = std::bit_cast<double>(uint64_t{1023 + kFractionBits} << 52);
+constexpr double kQuantum = std::bit_cast<double>(uint64_t{1023 - kFractionBits} << 52);
+constexpr std::size_t kScratchCap = 1u << 20;
+constexpr int kFinishCells = 64;
+constexpr int kFinishThreads = 128;
+static_assert(kFractionBits > 0 && kFractionBits < 1023);
+
+struct scratch_plan {
+  std::size_t flags_offset;
+  std::size_t high_offset;
+  std::size_t seen_offset;
+  std::size_t bytes;
+};
+
+inline scratch_plan plan_scratch(std::size_t keys, std::size_t cols, bool reset)
+{
+  const auto cells = keys * cols;
+  const auto bitmap_bytes = sizeof(unsigned) * ((cells + 31) / 32);
+  const auto flags = raft::alignTo<std::size_t>(sizeof(digit_t) * cells, 256);
+  const auto end_flags = flags + bitmap_bytes;
+  if (reset) { return {flags, 0, 0, end_flags}; }
+  const auto high = raft::alignTo<std::size_t>(end_flags, 256);
+  const auto seen = raft::alignTo<std::size_t>(high + sizeof(double) * cells, 256);
+  return {flags, high, seen, seen + sizeof(unsigned) * ((keys + 31) / 32)};
+}
+
+// Exponent scaling is exact for any finite binary64 value when its result remains
+// finite. Explicit round-trip rejects a fractional result rather than quantizing it.
+__device__ __forceinline__ bool encode_residual(double value,
+                                                 digit_t term_limit,
+                                                 digit_t& encoded)
+{
+  const double scaled = __dmul_rn(value, kScale);
+  if (exact::magnitude(scaled) >= exact::magnitude(0x1p63)) { return false; }
+  const auto term = __double2ll_rz(scaled);
+  if (__ll2double_rn(term) != scaled) { return false; }
+  encoded = static_cast<digit_t>(term);
+  const auto abs_term = term < 0 ? digit_t{0} - encoded : encoded;
+  return abs_term <= term_limit;
+}
+
+template <bool ReuseOutput, int Columns, typename KeyIt, typename Weight>
+RAFT_KERNEL accumulate(const double* matrix,
+                       int64_t lda,
+                       KeyIt keys,
+                       const Weight* weights,
+                       int rows,
+                       digit_t term_limit,
+                       double* high,
+                       digit_t* residuals,
+                       unsigned* seen,
+                       unsigned* fallback)
+{
+  const int linear = blockIdx.x * blockDim.x + threadIdx.x;
+  const int row = linear / Columns;
+  if (row >= rows) { return; }
+  const int col = linear % Columns;
+  const unsigned key = static_cast<unsigned>(keys[row]);
+  if constexpr (!ReuseOutput) {
+    if (col == 0) { exact::mark_seen(seen, key); }
+  }
+  const unsigned cell = key * Columns + col;
+  const double product = exact::rounded_product(matrix, lda, row, col, weights);
+  const auto product_magnitude = exact::magnitude(product);
+  if (product_magnitude == 0) { return; }
+  if (product_magnitude >= exact::kInfinity) {
+    exact::mark_fallback(fallback, cell);
+    return;
+  }
+  const double old = atomicAdd(high + cell, product);
+  double error;
+  if (!exact::atomic_residual(old, product, error)) {
+    exact::mark_fallback(fallback, cell);
+    return;
+  }
+  if (error == 0.0) { return; }
+  digit_t fixed;
+  if (!encode_residual(error, term_limit, fixed)) {
+    exact::mark_fallback(fallback, cell);
+    return;
+  }
+  // No need for the prior value. The sum of absolute encoded residuals is <=
+  // rows * floor(INT64_MAX / rows), so no signed overflow in any order.
+  atomicAdd(residuals + cell, fixed);
+}
+
+static __device__ __noinline__ double round_wide_residual(double high, digit_t fixed)
+{
+  digit_t digits[exact::kFullBins] = {};
+  exact::add_product(exact::bits_of(high), [&](int index, digit_t term) { digits[index] += term; });
+  exact::inject_hot(fixed, kQuantumShift, digits);
+  return exact::round_bins<exact::kFullBins>(digits, 0);
+}
+
+__device__ __forceinline__ double round_once(double high, digit_t fixed)
+{
+  const bool negative = (fixed & exact::kSign) != 0;
+  const auto absolute = negative ? digit_t{0} - fixed : fixed;
+  if (absolute <= (digit_t{1} << 53)) {
+    // Integer conversion and multiplication by a power of two are both exact here.
+    const double correction = __dmul_rn(__ll2double_rn(static_cast<long long>(fixed)), kQuantum);
+    return __dadd_rn(high, correction);
+  }
+  // Converting a wide integer first could erase a sticky bit or change a midpoint.
+  // Round the exact integer sum with all its bits in the exceptional finish.
+  return round_wide_residual(high, fixed);
+}
+
+template <bool ReuseOutput>
+__device__ __forceinline__ void commit(double* output, double result, unsigned special)
+{
+  if constexpr (ReuseOutput) {
+    if (special == 0) {
+      *output = result;
+    } else {
+      double cleared = 0.0;
+      exact::add_to_output(&cleared, result, special);
+      *output = cleared;
+    }
+  } else {
+    exact::add_to_output(output, result, special);
+  }
+}
+
+template <bool ReuseOutput>
+static __device__ __noinline__ void finish_exact(double* output, digit_t* digits, unsigned special)
+{
+  const auto value = special == 0 ? exact::round_bins<exact::kFullBins>(digits, 0) : 0.0;
+  commit<ReuseOutput>(output, value, special);
+}
+
+// A flagged cell is ignored by the fast finish and recomputed from every
+// rounded product. Other cells are never recomputed. Only bands with flags
+// rescan input, and all extra digits are shared rather than global scratch.
+template <bool ReuseOutput, int Columns, typename KeyIt, typename Weight>
+RAFT_KERNEL finish(const double* matrix,
+                   int64_t lda,
+                   KeyIt keys,
+                   const Weight* weights,
+                   int rows,
+                   int key_count,
+                   const double* high,
+                   const digit_t* residuals,
+                   const unsigned* seen,
+                   const unsigned* fallback,
+                   double* output)
+{
+  constexpr int kBandKeys = kFinishCells / Columns;
+  const int base_key = blockIdx.x * kBandKeys;
+  const int local = threadIdx.x;
+  const int cell = base_key * Columns + local;
+  bool needs_recompute = false;
+  __shared__ unsigned flagged[kFinishCells];
+  __shared__ unsigned special[kFinishCells];
+  __shared__ digit_t digits[kFinishCells][exact::kFullBins];
+  if (local < kFinishCells) {
+    const bool in_range = cell < key_count * Columns;
+    needs_recompute = in_range && exact::marked(fallback, cell);
+    flagged[local] = needs_recompute;
+    if (in_range && !needs_recompute && (ReuseOutput || exact::marked(seen, cell / Columns))) {
+      commit<ReuseOutput>(output + cell, round_once(high[cell], residuals[cell]), 0);
+    }
+  }
+  if (!__syncthreads_or(needs_recompute)) { return; }
+  if (local < kFinishCells) { special[local] = 0; }
+  for (int slot = local; slot < kFinishCells * exact::kFullBins; slot += kFinishThreads) {
+    digits[slot / exact::kFullBins][slot % exact::kFullBins] = 0;
+  }
+  __syncthreads();
+  for (int row = local; row < rows; row += kFinishThreads) {
+    const auto relative_key = static_cast<unsigned>(keys[row]) - base_key;
+    if (relative_key >= kBandKeys) { continue; }
+#pragma unroll
+    for (int col = 0; col < Columns; ++col) {
+      const int target = relative_key * Columns + col;
+      if (flagged[target] == 0) { continue; }
+      const auto product = exact::rounded_product(matrix, lda, row, col, weights);
+      const auto nonfinite = exact::add_product(exact::bits_of(product), [&](int index, digit_t term) {
+        atomicAdd(&digits[target][index], term);
+      });
+      if (nonfinite != 0) { atomicOr(special + target, nonfinite); }
+    }
+  }
+  __syncthreads();
+  if (needs_recompute) {
+    finish_exact<ReuseOutput>(output + cell, digits[local], special[local]);
+  }
+}
+
+// reset_sums=true requires the caller to have already cleared output on this same stream.
+// In that mode output is the atomic high accumulator, with no private copy. Otherwise
+// preserve output until finish and leave empty keys untouched. Invalid shapes decline
+// the path without writing, and dry_run allocates identical scratch without launching.
+template <typename KeyIt, typename Weight>
+bool try_reduce(const double* matrix,
+                int64_t lda,
+                KeyIt input_keys,
+                const Weight* weights,
+                int64_t rows,
+                int64_t cols,
+                int64_t keys,
+                double* output,
+                cudaStream_t stream,
+                bool reset_sums,
+                bool dry_run = false)
+{
+  if (rows <= 0 || rows > exact::kMaxRows || keys < exact::kMinKeys || keys > exact::kMaxKeys ||
+      (cols != 1 && cols != 4) || lda < cols ||
+      (rows > 1 && lda > (std::numeric_limits<int64_t>::max() - (cols - 1)) / (rows - 1))) {
+    return false;
+  }
+  const auto plan = plan_scratch(static_cast<std::size_t>(keys), static_cast<std::size_t>(cols), reset_sums);
+  if (plan.bytes > kScratchCap) { return false; }
+  rmm::device_buffer storage(plan.bytes, stream);
+  if (dry_run) { return true; }
+  auto* scratch = static_cast<char*>(storage.data());
+  auto* residuals = reinterpret_cast<digit_t*>(scratch);
+  auto* fallback = reinterpret_cast<unsigned*>(scratch + plan.flags_offset);
+  auto* high = reset_sums ? output : reinterpret_cast<double*>(scratch + plan.high_offset);
+  auto* seen = reset_sums ? nullptr : reinterpret_cast<unsigned*>(scratch + plan.seen_offset);
+  const auto term_limit = static_cast<digit_t>(std::numeric_limits<int64_t>::max() / rows);
+  RAFT_CUDA_TRY(cudaMemsetAsync(scratch, 0, plan.bytes, stream));
+
+  auto launch = [&]<bool ReuseOutput, int Columns>() {
+    constexpr int kBlock = 256;
+    constexpr int kBandKeys = kFinishCells / Columns;
+    const auto grid = static_cast<unsigned>((rows * Columns + kBlock - 1) / kBlock);
+    const auto bands = static_cast<unsigned>((keys + kBandKeys - 1) / kBandKeys);
+    accumulate<ReuseOutput, Columns><<<grid, kBlock, 0, stream>>>(
+      matrix, lda, input_keys, weights, static_cast<int>(rows), term_limit, high, residuals, seen,
+      fallback);
+    RAFT_CUDA_TRY(cudaPeekAtLastError());
+    finish<ReuseOutput, Columns><<<bands, kFinishThreads, 0, stream>>>(
+      matrix, lda, input_keys, weights, static_cast<int>(rows), static_cast<int>(keys), high,
+      residuals, seen, fallback, output);
+    RAFT_CUDA_TRY(cudaPeekAtLastError());
+  };
+  if (reset_sums) {
+    if (cols == 1) {
+      launch.template operator()<true, 1>();
+    } else {
+      launch.template operator()<true, 4>();
+    }
+  } else if (cols == 1) {
+    launch.template operator()<false, 1>();
+  } else {
+    launch.template operator()<false, 4>();
+  }
+  return true;
+}
+
+// On an unflagged cell, atomics linearize high updates. Each exact residual
+// restores the rounding of its high update, so high + integer*quantum is the
+// exact sum of rounded products. Ordinary output is invariant to accumulation
+// order. Any flag can depend on order, but whole-cell recomputation is exact too.
+
+}  // namespace raft::linalg::detail::rrbk_fixed_residual
