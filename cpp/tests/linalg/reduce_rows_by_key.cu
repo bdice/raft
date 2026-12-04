@@ -670,6 +670,83 @@ TEST(ReduceRowsByKey, ShortGroupedRowsPreserveEmptyKeysAcrossTiles)
   }
 }
 
+TEST(ReduceRowsByKey, OutputExtentWidensBeforeMultiplication)
+{
+  EXPECT_EQ(detail::rrbk_output_bytes<float>(int32_t{50'000}, int32_t{50'000}), 10'000'000'000ULL);
+  EXPECT_EQ(detail::rrbk_output_bytes<double>(int32_t{50'000}, int32_t{50'000}), 20'000'000'000ULL);
+  EXPECT_EQ(detail::rrbk_output_bytes<float>(0, 50'000), 0u);
+  EXPECT_THROW(detail::rrbk_output_bytes<float>(std::numeric_limits<uint64_t>::max(), uint64_t{2}),
+               raft::logic_error);
+}
+
+TEST(ReduceRowsByKey, DenseReductionsPreserveUnobservedOutputBits)
+{
+  constexpr int rows = 4;
+  const std::vector<uint32_t> labels{0, 0, 1, 1};
+  const float prior_nan = std::bit_cast<float>(uint32_t{0x7fc12345});
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle);
+  rmm::device_uvector<uint32_t> device_labels(rows, stream);
+  raft::update_device(device_labels.data(), labels.data(), rows, stream);
+
+  // Exercise whole-row privatization, tiled privatization, and ordinary exact bins.
+  for (const auto [columns, keys] : {std::pair{4, 8}, std::pair{32, 128}, std::pair{2, 2048}}) {
+    SCOPED_TRACE(::testing::Message() << "columns=" << columns << " keys=" << keys);
+    std::vector<float> input(rows * columns, 1.0f);
+    std::fill_n(input.begin(), columns, 8.0f);
+    std::fill_n(input.begin() + columns, columns, -8.0f);
+    std::vector<float> initial(keys * columns, -0.0f);
+    std::fill_n(initial.begin() + columns, columns, 3.0f);
+    std::fill_n(initial.begin() + 2 * columns, columns, prior_nan);
+
+    rmm::device_uvector<float> data(input.size(), stream), sums(initial.size(), stream);
+    raft::update_device(data.data(), input.data(), input.size(), stream);
+    raft::update_device(sums.data(), initial.data(), initial.size(), stream);
+    reduce_rows_by_key(data.data(), columns, device_labels.data(), static_cast<char*>(nullptr),
+                       rows, columns, keys, sums.data(), stream.get(), false);
+    std::vector<float> actual(initial.size());
+    raft::update_host(actual.data(), sums.data(), actual.size(), stream);
+    resource::sync_stream(handle);
+
+    auto expected = initial;
+    std::fill_n(expected.begin(), columns, 0.0f);  // An occupied key really adds its zero delta.
+    std::fill_n(expected.begin() + columns, columns, 5.0f);
+    EXPECT_EQ(std::memcmp(expected.data(), actual.data(), expected.size() * sizeof(float)), 0);
+  }
+}
+
+TEST(ReduceRowsByKey, CohortReductionPreservesUnobservedOutputBits)
+{
+  // 86 private row slices of a 16 KiB table trigger the cohort path, with two padded
+  // ranks in the final cohort. Cluster devices and the portable implementation share it.
+  constexpr int rows = 2049, columns = 64, keys = 64;
+  std::vector<float> input(rows * columns, 0.0f);
+  std::fill_n(input.begin(), columns, 8.0f);
+  std::fill_n(input.end() - columns, columns, -8.0f);
+  std::fill_n(input.begin() + columns, 2 * columns, 1.0f);
+  std::vector<uint32_t> labels(rows, 0);
+  labels[1] = labels[2] = 1;
+  std::vector<float> initial(keys * columns, -0.0f);
+  std::fill_n(initial.begin() + columns, columns, 3.0f);
+  std::fill_n(initial.begin() + 2 * columns, columns, std::bit_cast<float>(uint32_t{0x7fc12345}));
+
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle);
+  rmm::device_uvector<uint32_t> device_labels(rows, stream);
+  rmm::device_uvector<float> data(input.size(), stream), sums(initial.size(), stream);
+  raft::update_device(device_labels.data(), labels.data(), rows, stream);
+  raft::update_device(data.data(), input.data(), input.size(), stream);
+  raft::update_device(sums.data(), initial.data(), initial.size(), stream);
+  reduce_rows_by_key(data.data(), columns, device_labels.data(), static_cast<char*>(nullptr),
+                     rows, columns, keys, sums.data(), stream.get(), false);
+  std::vector<float> actual(initial.size());
+  raft::update_host(actual.data(), sums.data(), actual.size(), stream);
+  resource::sync_stream(handle);
+  std::fill_n(initial.begin(), columns, 0.0f);
+  std::fill_n(initial.begin() + columns, columns, 5.0f);
+  EXPECT_EQ(std::memcmp(initial.data(), actual.data(), initial.size() * sizeof(float)), 0);
+}
+
 TEST(ReduceRowsByKey, SingleTileRowListsResetEmptyAndOccupiedKeys)
 {
   constexpr int rows = 129, columns = 131, keys = 257;
