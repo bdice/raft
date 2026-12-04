@@ -2844,6 +2844,176 @@ bool rrbk_try_short_low(DataIteratorT data,
   }
 }
 
+constexpr int kKeyWideWarps = 8;
+constexpr int kKeyWideThreads = kKeyWideWarps * WarpSize;
+constexpr int kKeyWideValues = 4;
+constexpr int kKeyWideColumns = kKeyWideThreads * kKeyWideValues;
+constexpr int kKeyWideAhead = 4;
+
+// Replay a nonfinite partial through exact FP32 exponent bins. A finite prior
+// output participates before final rounding, including when it cancels overflow.
+template <typename DataIt>
+__device__ __noinline__ float rrbk_keywide_replay(
+  DataIt data, int64_t ld, const uint16_t* ordered, int count, int column, float previous)
+{
+  // The guarded reduction has at most 4096 rows plus the previous output.
+  constexpr rrbk_bins_plan plan{40, 3, 8};
+  unsigned long long raw[plan.nbins]{};
+  unsigned flags = 0;
+  auto add = [&](float value) {
+    const unsigned bits = __float_as_uint(value);
+    const unsigned exponent = (bits >> 23) & 255u;
+    if (exponent == 255u) {
+      flags |= rrbk_nonfinite_flags(bits);
+    } else {
+      const auto fraction = (bits & 0x7fffffu) | (exponent ? 0x800000u : 0u);
+      const unsigned bit = (exponent ? exponent - 1 : 0) + plan.off;
+      rrbk_compact_put(raw, fraction, bit, (bits >> 31) != 0, plan);
+    }
+  };
+  add(previous);
+  for (int i = 0; i < count; ++i) { add(data[static_cast<int64_t>(ordered[i]) * ld + column]); }
+  return rrbk_compact_finish_raw(raw, flags, 0.0f, plan);
+}
+
+template <bool Vectorized, typename DataIt, typename KeyIt>
+RAFT_KERNEL __launch_bounds__(kKeyWideThreads, 2)
+  rrbk_keywide_kernel(DataIt data,
+                      int64_t ld,
+                      KeyIt labels,
+                      int rows,
+                      int columns,
+                      int stripe_rows,
+                      float* sums,
+                      bool reset)
+{
+  constexpr unsigned kWarpMask = 0xffffffffu;
+  const int key = blockIdx.y;
+  const int warp = threadIdx.x / WarpSize;
+  const int lane = laneId();
+  const int stripe = warp * stripe_rows;
+  const int stop = min(stripe + stripe_rows, rows);
+  const uint32_t previous_lanes = (1u << lane) - 1u;
+  extern __shared__ __align__(16) unsigned char rrbk_keywide_storage[];
+  auto* lists = reinterpret_cast<uint16_t*>(rrbk_keywide_storage);
+  auto* ordered = lists + kKeyWideWarps * stripe_rows;
+  __shared__ uint16_t sizes[kKeyWideWarps];
+
+  int count = 0;
+  for (int base = stripe; base < stop; base += WarpSize) {
+    const int row = base + lane;
+    const bool match = row < stop && static_cast<uint64_t>(labels[row]) == static_cast<uint64_t>(key);
+    const uint32_t ballot = __ballot_sync(kWarpMask, match);
+    if (match) { lists[stripe + count + __popc(ballot & previous_lanes)] = row; }
+    count += __popc(ballot);
+  }
+  if (lane == 0) { sizes[warp] = count; }
+  __syncthreads();
+
+  int first = 0;
+  int total = 0;
+#pragma unroll
+  for (int i = 0; i < kKeyWideWarps; ++i) {
+    const int size = sizes[i];
+    first += i < warp ? size : 0;
+    total += size;
+  }
+  if (total == 0 && !reset) { return; }
+  if (total != 0) {
+    // Warps own disjoint intervals of the compact list. Their intervals and the rows
+    // within them are both ordered, giving each column the same fixed input sequence.
+    for (int pos = lane; pos < count; pos += WarpSize) {
+      ordered[first + pos] = lists[stripe + pos];
+    }
+    __syncthreads();
+  }
+
+  const int col = blockIdx.x * kKeyWideColumns + threadIdx.x * (Vectorized ? kKeyWideValues : 1);
+  if (col >= columns) { return; }
+  constexpr int kColumnStep = Vectorized ? 1 : kKeyWideThreads;
+  float acc[kKeyWideAhead][kKeyWideValues]{};
+  for (int base = 0; base < total; base += kKeyWideAhead) {
+    float values[kKeyWideAhead][kKeyWideValues];
+#pragma unroll
+    for (int u = 0; u < kKeyWideAhead; ++u) {
+      if (base + u >= total) { continue; }
+      const auto at = static_cast<int64_t>(ordered[base + u]) * ld + col;
+      if constexpr (Vectorized) {
+        rrbk_load<kKeyWideValues>(data, at, true, values[u]);
+      } else {
+#pragma unroll
+        for (int c = 0; c < kKeyWideValues; ++c) {
+          const int offset = c * kColumnStep;
+          values[u][c] = col + offset < columns ? static_cast<float>(data[at + offset]) : 0.0f;
+        }
+      }
+    }
+#pragma unroll
+    for (int u = 0; u < kKeyWideAhead; ++u) {
+      if (base + u >= total) { continue; }
+#pragma unroll
+      for (int c = 0; c < kKeyWideValues; ++c) {
+        acc[u][c] = __fadd_rn(acc[u][c], values[u][c]);
+      }
+    }
+  }
+
+#pragma unroll
+  for (int c = 0; c < kKeyWideValues; ++c) {
+    const int column = col + c * kColumnStep;
+    if (column >= columns) { continue; }
+    const float low = __fadd_rn(acc[0][c], acc[1][c]);
+    const float high = __fadd_rn(acc[2][c], acc[3][c]);
+    const int out = key * columns + column;
+    const float initial = reset ? 0.0f : sums[out];
+    const float result = __fadd_rn(initial, __fadd_rn(low, high));
+    sums[out] = isfinite(result) ? result : rrbk_keywide_replay(data, ld, ordered, total, column, initial);
+  }
+}
+
+template <typename DataIt, typename KeyIt, typename Weight, typename Sum>
+bool rrbk_try_keywide(DataIt data,
+                       int64_t ld,
+                       KeyIt labels,
+                       const Weight* weights,
+                       int64_t rows,
+                       int64_t columns,
+                       int64_t keys,
+                       Sum* sums,
+                       cudaStream_t stream,
+                       bool dry_run,
+                       bool reset)
+{
+  if constexpr (!std::is_same_v<Sum, float>) {
+    return false;
+  } else {
+    if (weights != nullptr || rows < 2048 || rows > 4096 || columns < 512 || columns > 4096 ||
+        keys < 128 || keys > 640 || ld < columns ||
+        ld > (std::numeric_limits<int64_t>::max() - (columns - 1)) / (rows - 1)) {
+      return false;
+    }
+    const auto stripes = static_cast<int>(ceildiv<int64_t>(rows, kKeyWideThreads) * WarpSize);
+    const auto shared = static_cast<size_t>(2 * kKeyWideWarps * stripes) * sizeof(uint16_t);
+    auto launch = [&]<bool Vectorized>() {
+      raft::launch_kernel({stream, shared, dry_run},
+                          dim3(static_cast<unsigned>(ceildiv<int64_t>(columns, kKeyWideColumns)),
+                               static_cast<unsigned>(keys)),
+                          dim3(kKeyWideThreads),
+                          rrbk_keywide_kernel<Vectorized, DataIt, KeyIt>,
+                          data, ld, labels, static_cast<int>(rows), static_cast<int>(columns),
+                          stripes, sums, reset);
+    };
+    if constexpr (std::is_same_v<DataIt, const float*> || std::is_same_v<DataIt, float*>) {
+      if (columns % kKeyWideValues == 0 && ld % kKeyWideValues == 0 && raft::is_aligned(data, 16)) {
+        launch.template operator()<true>();
+        return true;
+      }
+    }
+    launch.template operator()<false>();
+    return true;
+  }
+}
+
 // ---------------------------------------------------------------- dispatch
 
 /**
@@ -2997,6 +3167,12 @@ void reduce_rows_by_key(const DataIteratorT d_A,
     "weight precision, we throw an error here.");
 
   const auto output_bytes = reset_sums ? rrbk_output_bytes<SumsT>(ncols, nkeys) : 0;
+
+  if (rrbk_try_keywide(d_A, static_cast<int64_t>(lda), d_keys, d_weights,
+                       static_cast<int64_t>(nrows), static_cast<int64_t>(ncols),
+                       static_cast<int64_t>(nkeys), d_sums, stream, dry_run, reset_sums)) {
+    return;
+  }
 
   if (rrbk_try_short_low(d_A, static_cast<int64_t>(lda), d_keys, d_weights,
                          static_cast<int64_t>(nrows), static_cast<int64_t>(ncols),

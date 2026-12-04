@@ -1111,5 +1111,38 @@ TEST(ReduceRowsByKey, NarrowFP64ReplaysOverflowingPartialsWithPrevious)
   }
 }
 
+TEST(ReduceRowsByKey, WideRowListsReplayOverflowAndKeep64BitLabels)
+{
+  constexpr int rows = 2048, columns = 512, keys = 128;
+  const float largest = std::numeric_limits<float>::max();
+  std::vector<float> input(rows * columns, 0.0f);
+  std::vector<int64_t> labels(rows, 0);
+  // Make a separate out-of-range label share key zero's low 32 bits.
+  labels.back() = int64_t{1} << 32;
+  input[(rows - 1) * columns + 2] = 17.0f;
+  input[0] = input[1] = input[4 * columns] = input[4 * columns + 1] = largest;
+  input[columns] = -largest;
+  std::vector<float> initial(keys * columns, -0.0f), result(initial.size());
+  initial[1] = -largest;
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle);
+  rmm::device_uvector<float> data(input.size(), stream), sums(initial.size(), stream);
+  rmm::device_uvector<int64_t> device_labels(labels.size(), stream);
+  update_device(data.data(), input.data(), input.size(), stream);
+  update_device(device_labels.data(), labels.data(), labels.size(), stream);
+  for (bool reset : {false, true}) {
+    update_device(sums.data(), initial.data(), initial.size(), stream);
+    detail::reduce_rows_by_key(data.data(), columns, device_labels.data(),
+                               static_cast<const float*>(nullptr), static_cast<char*>(nullptr),
+                               rows, columns, keys, sums.data(), stream.get(), reset);
+    update_host(result.data(), sums.data(), result.size(), stream);
+    resource::sync_stream(handle);
+    EXPECT_EQ(result[0], largest);
+    EXPECT_EQ(result[1], reset ? std::numeric_limits<float>::infinity() : largest);
+    EXPECT_EQ(result[2], 0.0f);
+    EXPECT_EQ(std::bit_cast<uint32_t>(result[columns]), reset ? 0u : 0x80000000u);
+  }
+}
+
 }  // end namespace linalg
 }  // end namespace raft
