@@ -3870,6 +3870,10 @@ void reduce_rows_by_key(const DataIteratorT d_A,
     const int64_t m = nrows, n = ncols, k = nkeys, ld = lda;
     // The directory writes all output cells, including empty cells and exact replay.
     // A refusal leaves the output untouched. Do not repeat its allocations below.
+    if (rrbk_compact_hotdir::try_tagged<64, 8>(
+          d_A, ld, d_keys, d_weights, m, n, k, d_sums, stream, dry_run, reset_sums)) {
+      return;
+    }
     if (n == 16 && k >= rrbk_compact_hotdir::dense_min_keys &&
         rrbk_compact_hotdir::try_reduce<true>(
           d_A, ld, d_keys, d_weights, m, n, k, d_sums, stream, dry_run, reset_sums)) {

@@ -388,4 +388,250 @@ bool try_reduce(const float* data,
   return true;
 }
 
+template <unsigned B, unsigned P, class KeyIt>
+RAFT_KERNEL initialize_tagged(KeyIt keys,
+                              unsigned rows,
+                              unsigned k,
+                              unsigned cells,
+                              unsigned long long* values,
+                              unsigned* heads,
+                              unsigned* tags)
+{
+  // The same second plane holds either one full uniform replica or eight
+  // replicas of each tagged skew key. Dispatch proves both layouts fit.
+  static_assert(B <= threads && (B & (B - 1)) == 0 && (P & (P - 1)) == 0);
+  const unsigned t = threadIdx.x;
+  if (blockIdx.x == 0) {
+    __shared__ unsigned earliest[B], sample[threads];
+    if (t < B) { earliest[t] = threads; }
+    // The midpoint numerator is less than 2 * threads * max_rows.
+    const unsigned row = ((2 * t + 1) * rows) / (2 * threads);
+    const auto raw     = static_cast<uint64_t>(keys[row]);
+    const unsigned key = raw < k ? static_cast<unsigned>(raw) : k;
+    sample[t]          = key;
+    __syncthreads();
+    const unsigned peers = __match_any_sync(0xffffffffu, key);
+    const unsigned slot  = bucket(key) & (B - 1);
+    // Restrict candidates to intra-warp duplicates so a one-off collision cannot displace a hot
+    // key.
+    if (key < k && __popc(peers) >= 2) { atomicMin(earliest + slot, t); }
+    const int heavy = __syncthreads_count(key < k && __popc(peers) >= 3);
+    if (t < B) { tags[t] = earliest[t] == threads ? k : sample[earliest[t]]; }
+    if (t == 0) { tags[B] = heavy >= 8; }
+  }
+  const unsigned stride = blockDim.x * gridDim.x, start = blockIdx.x * blockDim.x + t;
+  for (unsigned i = start; i < 2 * cells; i += stride) {
+    values[i] = 0;
+  }
+  for (unsigned i = start; i <= cells; i += stride) {
+    heads[i] = 0;
+  }
+}
+
+template <unsigned B,
+          unsigned P,
+          bool Weighted,
+          bool Skew,
+          bool DenseLinear,
+          typename KeyIt,
+          typename Weight>
+DI void issue_rows(const float* data,
+                   int64_t stride,
+                   KeyIt keys,
+                   const Weight* weights,
+                   unsigned rows,
+                   unsigned key_count,
+                   const unsigned* tags,
+                   unsigned long long* base,
+                   unsigned long long* hot,
+                   unsigned* heads,
+                   unsigned* count,
+                   rrbk_compact_node* cold,
+                   unsigned capacity)
+{
+  constexpr unsigned groups = 4;
+
+  const unsigned items = rows * columns;
+  const unsigned step  = groups * blockDim.x * gridDim.x;
+  for (unsigned start = groups * blockIdx.x * blockDim.x + threadIdx.x; start < items;
+       start += step) {
+    unsigned cells[groups], slots[groups], planes[groups], keys_group[groups];
+    float products[groups];
+#pragma unroll
+    for (unsigned g = 0; g < groups; ++g) {
+      const auto i       = start + g * blockDim.x;
+      const unsigned row = i / columns;
+      const unsigned col = i % columns;
+      const auto label   = i < items ? static_cast<uint64_t>(keys[row]) : uint64_t{key_count};
+      const bool valid   = label < key_count;
+      const unsigned key = valid ? static_cast<unsigned>(label) : 0;
+      keys_group[g]      = key;
+      cells[g]           = key * columns + col;
+      slots[g]           = bucket(key) & (B - 1);
+      planes[g]          = (row / 2) & (Skew ? P - 1 : 1u);
+      const float x =
+        valid ? (DenseLinear ? data[i] : data[static_cast<int64_t>(row) * stride + col]) : 0.0f;
+      products[g] = Weighted && valid ? __fmul_rn(x, static_cast<float>(weights[row])) : x;
+    }
+#pragma unroll
+    for (unsigned g = 0; g < groups; ++g) {
+      const auto key = keys_group[g], slot = slots[g], cell = cells[g];
+      const auto col = cell % columns;
+      auto* target   = base + cell;
+      if constexpr (Skew) {
+        if (tags[slot] == key) { target = hot + (slot * P + planes[g]) * columns + col; }
+      } else {
+        target = base + planes[g] * key_count * columns + cell;
+      }
+      const float product = products[g];
+      const unsigned bits = __float_as_uint(product);
+      const unsigned mag  = bits & 0x7fffffffu;
+      if (mag == 0) { continue; }
+      const int exponent      = mag >> 23;
+      const unsigned mantissa = (bits & 0x7fffffu) | 0x800000u;
+      unsigned long long units;
+      if (exponent >= low_exponent && exponent <= 127) {
+        units = static_cast<unsigned long long>(mantissa) << (exponent - low_exponent);
+      } else if (exponent < low_exponent && exponent + 23 >= low_exponent &&
+                 (mantissa & ((1u << ((low_exponent - exponent) & 31)) - 1u)) == 0) {
+        units = mantissa >> (low_exponent - exponent);
+      } else {
+        rrbk_compact_push(bits, heads + cell, count, cold, capacity);
+        continue;
+      }
+      // A hot contribution has magnitude below 2. All prefixes, and the merged
+      // sum, therefore have magnitude below 2^62 q41 units at the row cap.
+      atomicAdd(target, (bits >> 31) ? 0ull - units : units);
+    }
+  }
+}
+
+template <unsigned B, unsigned P, bool Weighted, bool Linear, class KeyIt, class Weight>
+RAFT_KERNEL tagged_scatter(const float* data,
+                           int64_t stride,
+                           KeyIt keys,
+                           const Weight* weights,
+                           unsigned rows,
+                           unsigned k,
+                           const unsigned* tags,
+                           unsigned long long* words,
+                           unsigned* heads,
+                           unsigned* count,
+                           rrbk_compact_node* cold,
+                           unsigned cap)
+{
+  auto* second_plane = words + k * columns;
+  if (tags[B] == 0) {
+    issue_rows<B, P, Weighted, false, Linear>(
+      data, stride, keys, weights, rows, k, tags, words, second_plane, heads, count, cold, cap);
+  } else {
+    issue_rows<B, P, Weighted, true, Linear>(
+      data, stride, keys, weights, rows, k, tags, words, second_plane, heads, count, cold, cap);
+  }
+}
+template <unsigned B, unsigned P>
+struct tagged_finish {
+  const unsigned long long* words;
+  const unsigned* tags;
+  const rrbk_compact_node* cold;
+  DI static float initial(const float*, unsigned) { return 0.0f; }
+  DI void operator()(
+    unsigned i, unsigned cells, unsigned head, rrbk_bins_plan plan, float* sums) const
+  {
+    const unsigned key = i / columns, slot = bucket(key) & (B - 1);
+    auto total = words[i];
+    if (!tags[B]) { total += words[cells + i]; }
+    if (tags[B] && tags[slot] == key) {
+      total = 0;
+      for (unsigned j = 0; j < P; ++j) {
+        total += words[cells + (slot * P + j) * columns + i % columns];
+      }
+    }
+    rrbk_compact_finish_cell(i, total, head, cold, low_exponent, plan, sums, 0.0f);
+  }
+};
+
+template <unsigned B, unsigned P, typename KeyIt, typename Weight>
+bool try_tagged(const float* data,
+                int64_t stride,
+                KeyIt keys,
+                const Weight* weights,
+                int64_t rows,
+                int64_t cols,
+                int64_t key_count,
+                float* output,
+                cudaStream_t stream,
+                bool dry,
+                bool reset)
+{
+  if (!reset || cols != columns || key_count < min_keys || key_count > 1536 || rows < 262144 ||
+      rows > max_rows || stride < cols ||
+      stride > (INT64_MAX / int64_t{sizeof(float)} - cols) / rows) {
+    return false;
+  }
+  const unsigned k = static_cast<unsigned>(key_count), cells = k * columns,
+                 n = static_cast<unsigned>(rows);
+  static_assert(B * P <= min_keys);
+  const auto plan            = rrbk_make_bins_plan(rows);
+  const unsigned words_count = 2 * cells;
+  const std::size_t used =
+    words_count * sizeof(unsigned long long) + (cells + B + 2) * sizeof(unsigned);
+  // A full arena marks only its affected cells for exact overflow replay.
+  constexpr unsigned cap = 32768;
+  static_assert(cap <= kCompactIndexMask);
+  static_assert((2 * 1536 * columns) * sizeof(unsigned long long) +
+                  (1536 * columns + B + 2) * sizeof(unsigned) + cap * sizeof(rrbk_compact_node) <
+                (1u << 20) - 256);
+  std::optional<rrbk_scratch_buffer> scratch;
+  try {
+    scratch.emplace(used + cap * sizeof(rrbk_compact_node), stream, !dry);
+  } catch (const rmm::bad_alloc&) {
+    return false;
+  }
+  if (dry) { return true; }
+  auto* words = static_cast<unsigned long long*>(scratch->data());
+  auto* heads = reinterpret_cast<unsigned*>(words + words_count);
+  auto* count = heads + cells;
+  auto* tags  = count + 1;
+  auto* cold  = reinterpret_cast<rrbk_compact_node*>(tags + B + 1);
+  initialize_tagged<B, P><<<128, threads, 0, stream>>>(keys, n, k, cells, words, heads, tags);
+  RAFT_CUDA_TRY(cudaPeekAtLastError());
+  const unsigned blocks = std::min(8192u, ceildiv(n * columns, threads));
+  auto launch           = [&]<bool W, bool Linear>() {
+    tagged_scatter<B, P, W, Linear><<<blocks, threads, 0, stream>>>(
+      data, stride, keys, weights, n, k, tags, words, heads, count, cold, cap);
+    RAFT_CUDA_TRY(cudaPeekAtLastError());
+  };
+  if (stride == columns && weights) {
+    launch.template operator()<true, true>();
+  } else if (weights) {
+    launch.template operator()<true, false>();
+  } else if (stride == columns) {
+    launch.template operator()<false, true>();
+  } else {
+    launch.template operator()<false, false>();
+  }
+  constexpr unsigned band = 16;
+  const auto shared       = 2 * columns * band * plan.nbins * sizeof(unsigned long long);
+  rrbk_compact_overflow_kernel<columns,
+                               const float*,
+                               KeyIt,
+                               Weight,
+                               int64_t,
+                               band,
+                               tagged_finish<B, P>>
+    <<<ceildiv(k, band), threads, shared, stream>>>(data,
+                                                    stride,
+                                                    keys,
+                                                    weights,
+                                                    rows,
+                                                    k,
+                                                    heads,
+                                                    plan,
+                                                    output,
+                                                    tagged_finish<B, P>{words, tags, cold});
+  RAFT_CUDA_TRY(cudaPeekAtLastError());
+  return true;
+}
+
 }  // namespace raft::linalg::detail::rrbk_compact_hotdir

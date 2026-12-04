@@ -5,6 +5,20 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Combined 16-column FP32 and sorted-label changes
+
+**754/777 cases met the 10% upstream limit.** This build combines the sampled FP32 dispatch at 768 to 1,536 keys and 16 columns with the sorted-label correction. All timings use the original RAFT API. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round14-medians.csv) · [All timings](results/gb300-2026-12-03/round14-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round14-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round14-cuml.png) | 512/512 | 0.715× | 1.059× | [Ada and GB10](results/gb300-2026-12-03/round14-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round14-cuvs.png) | 218/240 | 0.691× | 3.671× | [Ada and GB10](results/gb300-2026-12-03/round14-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round14-training.png) | 24/25 | 0.903× | 1.103× | [B100 and H100](results/gb300-2026-12-03/round14-training.png) |
+
+The largest slowdown was the weighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 100.1 µs versus 27.3 µs upstream.
+
+At 1,000 keys and 16 FP32 columns, the sampled dispatch reduced the uniform medians from 69.0 to 48.0 µs unweighted and from 76.2 to 64.1 µs weighted across the two full sweeps. Paired upstream measured 36.1 and 35.5 µs in the combined run. The Zipf medians fell from 109.2 to 100.4 µs unweighted and from 117.3 to 105.5 µs weighted. The single fit above the limit had 100 clusters and 128 features, at 176.4 ms versus 160.0 ms upstream. [High-key-count cuVS heatmap compared with the reviewed PR](results/gb300-2026-12-03/round14-cuvs-reviewed-focus.png)
+
 ## Sorted-label fix
 
 **756/777 cases met the 10% upstream limit.** This build maps invalid labels to a sentinel before the segmented and CSR sorts. It retains the R13 arithmetic for valid labels. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round14-sorted-medians.csv) · [All timings](results/gb300-2026-12-03/round14-sorted-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round14-sorted-build.zip)
