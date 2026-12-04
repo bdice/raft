@@ -130,7 +130,8 @@ void reduce_rows_by_key(const DataIteratorT d_A,
  * path. Zero means that the metadata has no eligible workspace-enabled narrow path.
  *
  * Currently the eligible paths are selected FP32 and FP64 reset reductions with
- * one or four columns. FP32 four-column and FP64 workspace paths require a plain
+ * one or four columns and selected FP64 reductions with sixteen columns.
+ * FP32 four-column and FP64 workspace paths require a plain
  * matrix pointer. Other types and shapes may use reduce_rows_by_key_with_workspace
  * with an empty span.
  *
@@ -163,6 +164,8 @@ std::size_t reduce_rows_by_key_workspace_size(std::int64_t lda,
       bytes = plan.sampled_bytes ? plan.sampled_bytes : plan.bytes;
     }
   } else if constexpr (std::is_same_v<T, double>) {
+    bytes = detail::rrbk_fp64_c16_indexed::workspace_bytes(lda, nrows, ncols, nkeys, reset_sums);
+    if (bytes != 0) { return bytes + detail::rrbk_workspace_alignment - 1; }
     bytes =
       detail::rrbk_fp64_q52_credit::workspace_bytes(lda, nrows, ncols, nkeys, weighted, reset_sums);
     if (bytes == 0) {

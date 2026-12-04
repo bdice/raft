@@ -10,6 +10,7 @@
 #include "reduce_rows_by_key_fixed_residual.cuh"
 #include "reduce_rows_by_key_fp32_four.cuh"
 #include "reduce_rows_by_key_fp32_hot_directory.cuh"
+#include "reduce_rows_by_key_fp64_c16_indexed.cuh"
 #include "reduce_rows_by_key_fp64_c16_modular.cuh"
 #include "reduce_rows_by_key_fp64_q52_credit.cuh"
 #include "reduce_rows_by_key_fp64_stream_wrap.cuh"
@@ -3912,6 +3913,16 @@ void reduce_rows_by_key(const DataIteratorT d_A,
   }
   if (!dry_run && output_bytes != 0) {
     RAFT_CUDA_TRY(cudaMemsetAsync(d_sums, 0, output_bytes, stream));
+  }
+
+  if constexpr (std::is_same_v<SumsT, double> &&
+                (std::is_same_v<DataIteratorT, const double*> ||
+                 std::is_same_v<DataIteratorT, double*>)) {
+    if (rrbk_fp64_c16_indexed::try_reduce(
+          d_A, lda, d_keys, d_weights, nrows, ncols, nkeys, d_sums, stream, dry_run,
+          reset_sums, workspace)) {
+      return;
+    }
   }
 
   (void)d_keys_char;
