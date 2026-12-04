@@ -9,6 +9,7 @@
 #include "reduce_rows_by_key_certified.cuh"
 #include "reduce_rows_by_key_fixed_residual.cuh"
 #include "reduce_rows_by_key_fp32_four.cuh"
+#include "reduce_rows_by_key_fp64_c16_modular.cuh"
 #include "reduce_rows_by_key_fp64_three_limb.cuh"
 #include "reduce_rows_by_key_scratch.cuh"
 
@@ -410,16 +411,32 @@ RAFT_KERNEL rrbk_key_panel_partials(const float* matrix,
       int slots[kAhead];
 #pragma unroll
       for (int u = 0; u < kAhead; ++u) {
-        const int row  = start + u * kKeyPanelCopies;
-        const auto key = row < end ? static_cast<uint64_t>(keys[row]) : UINT64_MAX;
-        slots[u]       = -1;
-        if (key < static_cast<uint64_t>(key_count)) {
-          const int valid_key = static_cast<int>(key);
-          if (valid_key % Shape::panels == panel) {
-            slots[u]         = (valid_key / Shape::panels) * Shape::lanes;
+        if constexpr (!Weighted && Shape::columns == 128) {
+          const int row = start + u * kKeyPanelCopies;
+          const auto label = row < end ? static_cast<uint64_t>(keys[row])
+                                       : static_cast<uint64_t>(key_count);
+          const auto key = static_cast<unsigned>(label);
+          const auto panel_index = key / Shape::panels;
+          // Combine the side-effect-free checks into one load predicate.
+          const bool belongs = (label < static_cast<uint64_t>(key_count)) &
+                               (key - panel_index * Shape::panels == static_cast<unsigned>(panel));
+          slots[u] = belongs ? static_cast<int>(panel_index) * Shape::lanes : -1;
+          if (belongs) {
             const auto* from = matrix + row * Shape::columns + lane * 4;
-            values[u]        = *reinterpret_cast<const float4*>(from);
-            if constexpr (Weighted) { row_weights[u] = weights[row]; }
+            values[u] = *reinterpret_cast<const float4*>(from);
+          }
+        } else {
+          const int row  = start + u * kKeyPanelCopies;
+          const auto key = row < end ? static_cast<uint64_t>(keys[row]) : UINT64_MAX;
+          slots[u]       = -1;
+          if (key < static_cast<uint64_t>(key_count)) {
+            const int valid_key = static_cast<int>(key);
+            if (valid_key % Shape::panels == panel) {
+              slots[u]         = (valid_key / Shape::panels) * Shape::lanes;
+              const auto* from = matrix + row * Shape::columns + lane * 4;
+              values[u]        = *reinterpret_cast<const float4*>(from);
+              if constexpr (Weighted) { row_weights[u] = weights[row]; }
+            }
           }
         }
       }
@@ -634,6 +651,208 @@ void rrbk_key_panel_reduce(const float* matrix,
                       sums);
 }
 
+// Keep the original measured loop and validate on the label load.
+// In this fixed five-panel shape, signed -1 belongs to no panel.
+template <typename KeyIt>
+struct rrbk_c128_checked_keys {
+  KeyIt labels;
+
+  DI int operator[](int row)
+  {
+    using label_type = std::remove_cv_t<std::remove_reference_t<decltype(labels[row])>>;
+    int checked;
+    if constexpr (std::is_integral_v<label_type> && sizeof(label_type) <= sizeof(uint32_t)) {
+      const auto key = static_cast<uint32_t>(labels[row]);
+      asm("{ .reg .pred valid; setp.lt.u32 valid, %1, 100; selp.s32 %0, %1, -1, valid; }"
+          : "=r"(checked) : "r"(key));
+    } else {
+      const auto key = static_cast<uint64_t>(labels[row]);
+      const auto low = static_cast<uint32_t>(key);
+      asm("{ .reg .pred valid; setp.lt.u64 valid, %1, 100; selp.s32 %0, %2, -1, valid; }"
+          : "=r"(checked) : "l"(key), "r"(low));
+    }
+    return checked;
+  }
+};
+
+template <typename T, int Keys>
+struct rrbk_c128_geometry {
+  static constexpr int panels = Keys == 10 ? 1 : 5;
+  static constexpr int panel_keys = Keys / panels;
+  static constexpr int copies = Keys == 10 ? 4 : (std::is_same_v<T, float> ? 3 : 2);
+  static constexpr int max_parts = Keys == 10 ? 304 : (std::is_same_v<T, float> ? 128 : 80);
+  static constexpr int vectors = sizeof(T) == sizeof(float) ? 4 : 2;
+  static constexpr int lanes = 128 / vectors;
+  static constexpr int threads = lanes * copies;
+  static constexpr int cells = panel_keys * 128;
+  static constexpr size_t shared_bytes = sizeof(T) * cells * copies;
+  static_assert(shared_bytes <= kPrivSmemBytes);
+};
+
+template <typename T, int Keys, bool Cluster, typename KeyIt, typename Weight>
+RAFT_KERNEL rrbk_c128_panel_partials(const T* matrix,
+                                    KeyIt keys,
+                                    const Weight* weights,
+                                    int rows,
+                                    int rows_per_part,
+                                    int active_parts,
+                                    T* partials)
+{
+  using shape = rrbk_c128_geometry<T, Keys>;
+  constexpr int ahead = 8;
+  constexpr int columns = 128;
+  extern __shared__ __align__(16) unsigned char c128_shared[];
+  auto* priv = reinterpret_cast<T*>(c128_shared);
+  const int panel = blockIdx.y;
+  const int rank_part = blockIdx.x;
+  const int first = rank_part < active_parts ? rank_part * rows_per_part : rows;
+  const int end = first + min(rows_per_part, rows - first);
+  const int copy = threadIdx.x / shape::lanes;
+  const int lane = threadIdx.x % shape::lanes;
+  for (int cell = threadIdx.x; cell < shape::cells * shape::copies; cell += shape::threads) {
+    priv[cell] = T(0);
+  }
+  __syncthreads();
+
+  auto* mine = priv + copy * shape::cells + lane;
+  for (int start = first + copy; start < end; start += shape::copies * ahead) {
+    T values[ahead][shape::vectors]{};
+    T row_weights[ahead]{};
+    int slots[ahead];
+#pragma unroll
+    for (int u = 0; u < ahead; ++u) {
+      const int row = start + u * shape::copies;
+      const bool valid = row < end;
+      const int key = valid ? static_cast<int>(keys[row]) : 0;
+      const bool mine_key = key % shape::panels == panel;
+      slots[u] = mine_key ? (key / shape::panels) * shape::lanes : -1;
+      if (valid && mine_key) {
+        const auto* from = matrix + row * columns + lane * shape::vectors;
+        if constexpr (std::is_same_v<T, float>) {
+          const auto vec = *reinterpret_cast<const float4*>(from);
+          values[u][0] = vec.x;
+          values[u][1] = vec.y;
+          values[u][2] = vec.z;
+          values[u][3] = vec.w;
+        } else {
+          const auto vec = *reinterpret_cast<const double2*>(from);
+          values[u][0] = vec.x;
+          values[u][1] = vec.y;
+        }
+        row_weights[u] = rrbk_weight<T>(weights, row);
+      }
+    }
+#pragma unroll
+    for (int u = 0; u < ahead; ++u) {
+      if (slots[u] >= 0) {
+#pragma unroll
+        for (int c = 0; c < shape::vectors; ++c) {
+          auto& cell = mine[slots[u] + c * shape::panel_keys * shape::lanes];
+          cell = rrbk_fma(values[u][c], row_weights[u], cell);
+        }
+      }
+    }
+  }
+  __syncthreads();
+
+  const auto shared_index = [](int cell) {
+    const int key = cell / columns;
+    const int feature = cell % columns;
+    return ((feature % shape::vectors) * shape::panel_keys + key) * shape::lanes +
+           feature / shape::vectors;
+  };
+  const auto output_index = [panel](int cell) {
+    const int key = (cell / columns) * shape::panels + panel;
+    return key * columns + cell % columns;
+  };
+  for (int cell = threadIdx.x; cell < shape::cells; cell += shape::threads) {
+    const int at = shared_index(cell);
+    T sum = T(0);
+#pragma unroll
+    for (int p = 0; p < shape::copies; ++p) { sum = rrbk_rank_add(sum, priv[p * shape::cells + at]); }
+    if constexpr (Cluster) {
+      // Read all private copies for the same cell before reusing copy zero.
+      priv[at] = sum;
+    } else {
+      partials[static_cast<size_t>(rank_part) * Keys * columns + output_index(cell)] = sum;
+    }
+  }
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+  if constexpr (Cluster) {
+    auto group = cooperative_groups::this_cluster();
+    group.sync();
+    constexpr int segment = ceildiv(shape::cells, kPrivCohortSize * WarpSize) * WarpSize;
+    const int begin = group.block_rank() * segment;
+    const int stop = begin + segment < shape::cells ? begin + segment : shape::cells;
+    auto* out = partials + static_cast<size_t>(rank_part / kPrivCohortSize) * Keys * columns;
+    for (int cell = begin + threadIdx.x; cell < stop; cell += shape::threads) {
+      const int at = shared_index(cell);
+      T sum = T(0);
+#pragma unroll
+      for (int rank = 0; rank < kPrivCohortSize; ++rank) {
+        sum = rrbk_rank_add(sum, group.map_shared_rank(priv, rank)[at]);
+      }
+      out[output_index(cell)] = sum;
+    }
+    group.sync();
+  }
+#endif
+}
+
+
+template <typename KeyIt>
+void rrbk_c128_checked_access(const float* matrix,
+                          KeyIt keys,
+                          const float* weights,
+                          int rows,
+                          float* sums,
+                          cudaStream_t stream,
+                          bool dry_run)
+{
+  using shape = rrbk_c128_geometry<float, 100>;
+  constexpr int outputs = 100 * 128;
+  const int rows_per_part = ceildiv(rows, shape::max_parts);
+  const int parts = ceildiv(rows, rows_per_part);
+  const int cohorts = ceildiv(parts, kPrivCohortSize);
+  using checked_key_it = rrbk_c128_checked_keys<KeyIt>;
+  constexpr auto cluster_kernel =
+    rrbk_c128_panel_partials<float, 100, true, checked_key_it, float>;
+  constexpr auto portable_kernel =
+    rrbk_c128_panel_partials<float, 100, false, checked_key_it, float>;
+  cudaLaunchAttribute layout{};
+  layout.id = cudaLaunchAttributeClusterDimension;
+  layout.val.clusterDim = {kPrivCohortSize, 1, 1};
+  cudaLaunchConfig_t config{};
+  config.gridDim = dim3(cohorts * kPrivCohortSize, shape::panels);
+  config.blockDim = dim3(shape::threads);
+  config.dynamicSmemBytes = shape::shared_bytes;
+  config.stream = stream;
+  config.attrs = &layout;
+  config.numAttrs = 1;
+  const bool clustered = rrbk_can_launch_priv_cluster(cluster_kernel, config);
+  const int stored = clustered ? cohorts : parts;
+
+  rmm::device_uvector<float> partials(static_cast<std::size_t>(stored) * outputs, stream);
+  const checked_key_it checked{keys};
+
+  auto launch = [&](auto kernel, dim3 grid, std::initializer_list<cudaLaunchAttribute> attrs) {
+    raft::launch_kernel({stream, shape::shared_bytes, dry_run, attrs}, grid, config.blockDim,
+                        kernel, matrix, checked, weights, rows, rows_per_part, parts, partials.data());
+  };
+  if (clustered) {
+    launch(cluster_kernel, config.gridDim, {layout});
+  } else {
+    launch(portable_kernel, dim3(parts, shape::panels), {});
+  }
+  const auto merge = clustered ? rrbk_ordered_partials_kernel<float, int, false, false>
+                               : rrbk_ordered_partials_kernel<float, int, true, false>;
+  raft::launch_kernel({stream, 0, dry_run}, dim3(ceildiv(outputs, WarpSize)), dim3(WarpSize, 8),
+                      merge, static_cast<const float*>(partials.data()), stored, outputs, sums,
+                      static_cast<const unsigned*>(nullptr), 128);
+  raft::launch_kernel({stream, 0, dry_run}, dim3(100), dim3(256),
+                      rrbk_key_panel_replay<128, true, KeyIt>, matrix, keys, weights, rows, sums);
+}
+
 template <typename DataIt, typename KeyIt, typename Weight, typename Sum>
 bool rrbk_try_key_panel(DataIt matrix,
                         int64_t stride,
@@ -666,6 +885,11 @@ bool rrbk_try_key_panel(DataIt matrix,
       }
       return true;
     }
+    if (columns == 128 && key_count == 100 && weights == nullptr) {
+      using shape = rrbk_key_panel_shape<128, 20, 5, 100>;
+      rrbk_key_panel_reduce<shape, false>(matrix, keys, weights, nrows, count, sums, stream, dry_run);
+      return true;
+    }
     if (columns == 128 && weights != nullptr && 63 <= key_count && key_count <= 101) {
       auto launch = [&]<int Panels, int FixedKeys = 0>() {
         using shape = rrbk_key_panel_shape<128, 20, Panels, FixedKeys>;
@@ -673,7 +897,7 @@ bool rrbk_try_key_panel(DataIt matrix,
           matrix, keys, weights, nrows, count, sums, stream, dry_run);
       };
       if (count == 100) {
-        launch.template operator()<5, 100>();
+        rrbk_c128_checked_access(matrix, keys, weights, nrows, sums, stream, dry_run);
       } else {
         switch (ceildiv(count, 20)) {
           case 4: launch.template operator()<4>(); break;
@@ -1186,7 +1410,9 @@ RAFT_KERNEL rrbk_compact_add_kernel(DataIt data,
   for (unsigned index = thread; index < rows * Cols; index += step) {
     const I row = index / Cols;
     const unsigned col = index % Cols;
-    const unsigned key = static_cast<unsigned>(keys[row]);
+    const auto label = static_cast<uint64_t>(keys[row]);
+    if (label >= outputs / Cols) { continue; }
+    const auto key = static_cast<unsigned>(label);
     if (seen != nullptr && col == 0) { rrbk_compact_mark_seen(seen, key); }
     const unsigned output = key * Cols + col;
     const float x = __fmul_rn(static_cast<float>(data[row * stride + col]),
@@ -1308,9 +1534,10 @@ RAFT_KERNEL rrbk_compact_overflow_kernel(DataIt data,
   auto* private_bins = bins + ((t / 32u) & 1u) * plane;
   for (unsigned index = t; index < rows * Cols; index += blockDim.x) {
     const I row = index / Cols;
-    const unsigned key = static_cast<unsigned>(keys[row]) - key_begin;
+    const auto offset = static_cast<uint64_t>(keys[row]) - key_begin;
+    if (offset >= limit / Cols) { continue; }
+    const auto key = static_cast<unsigned>(offset);
     const unsigned col = index % Cols;
-    if (key >= kCompactBandsize) { continue; }
     const unsigned output = key * Cols + col;
     if (!flags[output]) { continue; }
     const float x = __fmul_rn(static_cast<float>(data[row * stride + col]),
@@ -3290,6 +3517,10 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
     if (rrbk_add52_three_limb::try_reduce(static_cast<const double*>(d_A),
                                          ld, d_keys, d_weights, m, n, k, d_sums, st,
                                          reset_sums, dry_run)) {
+      return;
+    }
+    if (rrbk_c16_modular::try_reduce(static_cast<const double*>(d_A), ld, d_keys, d_weights,
+                                     m, n, k, d_sums, st, reset_sums, dry_run)) {
       return;
     }
     if (rrbk_certified54::try_reduce(static_cast<const double*>(d_A),

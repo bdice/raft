@@ -5,6 +5,24 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Ninth full sweep
+
+**749/777 cases met the 10% upstream limit.** This build uses checked key panels for FP32, shards frequent FP64 keys at 16 columns, and validates the complete key before compact FP32 accumulation and replay. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round9-medians.csv) · [All timings](results/gb300-2026-12-03/round9-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round9-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round9-cuml.png) | 512/512 | 0.715× | 1.097× | [Ada and GB10](results/gb300-2026-12-03/round9-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round9-cuvs.png) | 212/240 | 0.736× | 5.818× | [Ada and GB10](results/gb300-2026-12-03/round9-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round9-training.png) | 25/25 | 0.897× | 1.061× | [B100 and H100](results/gb300-2026-12-03/round9-training.png) |
+
+The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 152.6 µs versus 26.2 µs upstream.
+
+<!-- round9-components -->
+At 100 uniform keys and 128 columns, unweighted FP32 fell from 666.7 to 480.0 µs with the checked key-panel accessor. At 10,000 uniform keys and 16 columns, weighted FP64 fell from 180.6 to 147.0 µs with sharded accumulators for frequent keys. Upstream took 66.2 µs. The 24 targeted outputs matched their isolated native implementations. The compact FP32 update also checks the full label width in both accumulation and replay. [Targeted cases](results/gb300-2026-12-03/round9-component-medians.csv) · [Independent checks and individual timings](results/gb300-2026-12-03/round9-component-checks.zip)
+
+<!-- round9-direct-checks -->
+The ninth build produced the same fingerprints on the GB300 and Ada for all 752 reductions. The Ada materialized 720 inputs and generated the remaining 32 full-size inputs on demand. The native unit build passed 71 tests. [Numerical checks and exact test source](results/gb300-2026-12-03/round9-direct-checks.zip)
+
 ## Eighth full sweep
 
 **751/777 cases met the 10% upstream limit.** The new unweighted one- and four-column FP64 kernel sums three integer limbs and replays values outside its exponent range. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round8-medians.csv) · [All timings](results/gb300-2026-12-03/round8-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round8-build.zip)
@@ -19,6 +37,9 @@ The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys an
 
 <!-- round8-three-limb -->
 The three-limb build reduced time on all eight unweighted FP64 cases it dispatches. At 10,000 uniform keys and four columns, its median fell from 131.1 to 43.2 µs against 22.9 µs upstream. On the four Zipf cases it finished faster than upstream. In a separate frozen-executable run, all 32 combinations of input family, distribution, key count and width matched independently rounded integer-oracle results over ten repetitions. At the same four-column uniform shape, full-mantissa inputs took 46.2 µs and wide-exponent inputs took 889.9 µs. [Input families and numerical checks](results/gb300-2026-12-03/fp64-input-families.csv)
+
+<!-- round8-recheck -->
+Four fresh, order-balanced rounds repeated all 29 cases initially above 1.06× upstream. The pooled medians exceeded the 10% limit for 0 of 1 rechecked cuML reductions, 25 of 27 cuVS reductions and 0 of 1 balanced fits. [Per-round medians](results/gb300-2026-12-03/round8-recheck-medians.csv) · [Fresh samples](results/gb300-2026-12-03/round8-recheck-samples.csv.gz)
 
 <!-- round8-direct-checks -->
 The eighth build produced the same fingerprints on the GB300 and Ada for all 752 reductions. The Ada materialized 720 inputs and generated the remaining 32 full-size inputs on demand. The native unit build passed 68 tests. All 752 native reductions matched their sweep fingerprint in five additional byte-for-byte comparisons. The eighth build also reproduced the complete centroid arrays over three fits at all 25 shapes on the GB300. [Numerical checks and exact test source](results/gb300-2026-12-03/round8-direct-checks.zip)
