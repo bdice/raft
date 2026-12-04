@@ -1224,6 +1224,37 @@ TEST(ReduceRowsByKey, FP32C128FixedPanelCheckedLabelsAndReplay)
   }
 }
 
+TEST(ReduceRowsByKey, ReusesMisalignedWorkspaceAcrossCalls)
+{
+  constexpr int rows = 262147, keys = 10000, columns = 1;
+  raft::resources handle;
+  auto stream = resource::get_cuda_stream(handle);
+  auto capacity = reduce_rows_by_key_workspace_size<float>(columns, rows, columns, keys);
+  ASSERT_GT(capacity, 7u);
+  EXPECT_EQ(reduce_rows_by_key_workspace_size<float>(columns, rows, columns, keys, false, false), 0u);
+
+  std::vector<uint64_t> labels(rows, (uint64_t{1} << 32) + 3);
+  labels[0] = labels[1] = 3;
+  std::vector<float> data(rows, 1.0f), actual(keys);
+  data[0] = -0.5f;
+  rmm::device_uvector<uint64_t> d_labels(rows, stream);
+  rmm::device_uvector<float> d_data(rows, stream), sums(keys, stream);
+  rmm::device_uvector<std::byte> scratch(capacity + 1, stream);
+  update_device(d_labels.data(), labels.data(), labels.size(), stream);
+  update_device(d_data.data(), data.data(), data.size(), stream);
+  const raft::device_span<std::byte> span{scratch.data() + 1, capacity};
+  for (int i = 0; i < 2; ++i) {
+    reduce_rows_by_key(d_data.data(), columns, d_labels.data(), static_cast<const float*>(nullptr),
+                       rows, columns, keys, sums.data(), stream.get(), span, true);
+    update_host(actual.data(), sums.data(), actual.size(), stream);
+    resource::sync_stream(handle);
+    for (int key = 0; key < keys; ++key) {
+      ASSERT_EQ(std::bit_cast<uint32_t>(actual[key]), std::bit_cast<uint32_t>(key == 3 ? 0.5f : 0.0f))
+        << key;
+    }
+  }
+}
+
 TEST(ReduceRowsByKey, FP64ShardedHotKeysAndSparseReplay)
 {
   constexpr int rows = 262'145, columns = 16, keys = 10000;

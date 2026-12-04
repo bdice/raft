@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include "reduce_rows_by_key_workspace.cuh"
+
 #include "reduce_rows_by_key_fp32_exact.cuh"
 #include "reduce_rows_by_key_fp32_resident.cuh"
 
@@ -169,7 +171,31 @@ RAFT_KERNEL finish(const float* data,
   }
 }
 
-template <class KeyIt, class Weight>
+struct workspace_plan {
+  std::size_t bytes = 0;
+  rrbk_bins_plan bins{};
+};
+
+inline workspace_plan make_workspace_plan(int64_t stride,
+                                          int64_t rows,
+                                          int64_t columns,
+                                          int64_t key_count,
+                                          bool reset_sums)
+{
+  if (!reset_sums || rows < 262144 || rows > (1 << 20) || key_count < 8192 || key_count > 16384 ||
+      columns != 4 || stride < columns ||
+      stride > (INT64_MAX / int64_t{sizeof(float)} - columns) / rows) {
+    return {};
+  }
+  const auto bins = rrbk_make_bins_plan(rows);
+  if (!rrbk_pack_nonfinite(bins)) { return {}; }
+  const auto cells = static_cast<unsigned>(key_count) * 4;
+  const auto route_bytes =
+    cells <= kResidentMaxCells ? (ceildiv(cells, 32u) + 1) * sizeof(unsigned) : 0;
+  return {cells * 2 * sizeof(double) + route_bytes, bins};
+}
+
+template <class KeyIt, class Weight, class Workspace = rrbk_no_caller_workspace>
 bool try_reduce(const float* data,
                 int64_t stride,
                 KeyIt keys,
@@ -180,70 +206,66 @@ bool try_reduce(const float* data,
                 float* output,
                 cudaStream_t stream,
                 bool dry_run,
-                bool reset_sums)
+                bool reset_sums,
+                Workspace workspace = {})
 {
-  if (!reset_sums || rows < 262144 || rows > (1 << 20) || key_count < 8192 || key_count > 16384 ||
-      columns != 4 || stride < columns ||
-      stride > (INT64_MAX / int64_t{sizeof(float)} - columns) / rows) {
-    return false;
-  }
-  const auto plan = rrbk_make_bins_plan(rows);
-  if (!rrbk_pack_nonfinite(plan)) { return false; }
+  const auto configured = make_workspace_plan(stride, rows, columns, key_count, reset_sums);
+  if (configured.bytes == 0) { return false; }
+  const auto plan = configured.bins;
   const unsigned n     = static_cast<unsigned>(rows);
   const unsigned k     = static_cast<unsigned>(key_count);
   const unsigned cells = k * 4;
   // Above the resident size limit, retain the original scalar plane path.
   const bool routed        = k <= kResidentMaxCells / 4;
   const unsigned words     = ceildiv(cells, 32u);
-  const size_t route_bytes = routed ? (words + 1) * sizeof(unsigned) : 0;
-  rmm::device_buffer temp(cells * 2 * sizeof(double) + route_bytes, stream);
-  if (dry_run) { return true; }
-  auto* primary  = static_cast<double*>(temp.data());
-  auto* residual = primary + cells;
-  auto* flags    = routed ? reinterpret_cast<unsigned*>(residual + cells) : nullptr;
-  auto* route    = routed ? flags + words : nullptr;
-  if (routed) {
-    const bool native = can_try_resident(stream);
-    initialize_hybrid<<<ceildiv(cells, threads), threads, 0, stream>>>(
-      keys, n, k, primary, residual, flags, route, native);
-    RAFT_CUDA_TRY(cudaPeekAtLastError());
-    if (native) {
-      const bool vectorized = reinterpret_cast<uintptr_t>(data) % 16 == 0 && stride % 4 == 0;
-      const bool launched =
-        vectorized
-          ? launch_resident<true>(data, stride, keys, weights, n, k, route, output, stream)
-          : launch_resident<false>(data, stride, keys, weights, n, k, route, output, stream);
-      if (!launched) {
-        // The planes are already clear. Cancel a possible resident decision before scatter.
-        RAFT_CUDA_TRY(cudaMemsetAsync(route, 0, sizeof(*route), stream));
+  rrbk_with_temporary_storage(configured.bytes, stream, dry_run, workspace, [&](void* memory) {
+    auto* primary = static_cast<double*>(memory);
+    auto* residual = primary + cells;
+    auto* flags    = routed ? reinterpret_cast<unsigned*>(residual + cells) : nullptr;
+    auto* route    = routed ? flags + words : nullptr;
+    if (routed) {
+      const bool native = can_try_resident(stream);
+      initialize_hybrid<<<ceildiv(cells, threads), threads, 0, stream>>>(
+        keys, n, k, primary, residual, flags, route, native);
+      RAFT_CUDA_TRY(cudaPeekAtLastError());
+      if (native) {
+        const bool vectorized = reinterpret_cast<uintptr_t>(data) % 16 == 0 && stride % 4 == 0;
+        const bool launched =
+          vectorized
+            ? launch_resident<true>(data, stride, keys, weights, n, k, route, output, stream)
+            : launch_resident<false>(data, stride, keys, weights, n, k, route, output, stream);
+        if (!launched) {
+          // The planes are already clear. Cancel a possible resident decision before scatter.
+          RAFT_CUDA_TRY(cudaMemsetAsync(route, 0, sizeof(*route), stream));
+        }
+      }
+    } else {
+      RAFT_CUDA_TRY(cudaMemsetAsync(primary, 0, configured.bytes, stream));
+    }
+    const auto launch = [&]<bool Weighted, bool Routed>() {
+      const unsigned blocks = std::min(8192u, ceildiv(n * 4, threads));
+      scatter<Weighted, Routed><<<blocks, threads, 0, stream>>>(
+        data, stride, keys, weights, n, k, primary, residual, flags, output, route);
+      RAFT_CUDA_TRY(cudaPeekAtLastError());
+      finish<4, Weighted, Routed>
+        <<<ceildiv(cells, band_cells), threads, band_cells * plan.nbins * sizeof(integer), stream>>>(
+          data, stride, keys, weights, n, k, primary, residual, flags, plan, output, route);
+      RAFT_CUDA_TRY(cudaPeekAtLastError());
+    };
+    if (routed) {
+      if (weights != nullptr) {
+        launch.template operator()<true, true>();
+      } else {
+        launch.template operator()<false, true>();
+      }
+    } else {
+      if (weights != nullptr) {
+        launch.template operator()<true, false>();
+      } else {
+        launch.template operator()<false, false>();
       }
     }
-  } else {
-    RAFT_CUDA_TRY(cudaMemsetAsync(primary, 0, temp.size(), stream));
-  }
-  const auto launch = [&]<bool Weighted, bool Routed>() {
-    const unsigned blocks = std::min(8192u, ceildiv(n * 4, threads));
-    scatter<Weighted, Routed><<<blocks, threads, 0, stream>>>(
-      data, stride, keys, weights, n, k, primary, residual, flags, output, route);
-    RAFT_CUDA_TRY(cudaPeekAtLastError());
-    finish<4, Weighted, Routed>
-      <<<ceildiv(cells, band_cells), threads, band_cells * plan.nbins * sizeof(integer), stream>>>(
-        data, stride, keys, weights, n, k, primary, residual, flags, plan, output, route);
-    RAFT_CUDA_TRY(cudaPeekAtLastError());
-  };
-  if (routed) {
-    if (weights != nullptr) {
-      launch.template operator()<true, true>();
-    } else {
-      launch.template operator()<false, true>();
-    }
-  } else {
-    if (weights != nullptr) {
-      launch.template operator()<true, false>();
-    } else {
-      launch.template operator()<false, false>();
-    }
-  }
+  });
   return true;
 }
 }  // namespace raft::linalg::detail::rrbk_fp_two_plane

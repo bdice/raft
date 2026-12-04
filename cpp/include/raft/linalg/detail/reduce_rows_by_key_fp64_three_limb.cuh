@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include "reduce_rows_by_key_workspace.cuh"
+
 #include "reduce_rows_by_key_fixed_residual.cuh"
 
 #include <rmm/device_buffer.hpp>
@@ -452,7 +454,23 @@ bool try_finish_dsm(const double* matrix, int64_t lda, KeyIt keys, int rows,
 }
 
 
-template <typename KeyIt, typename Weight>
+inline std::size_t workspace_bytes(int64_t lda,
+                                   int64_t rows,
+                                   int64_t columns,
+                                   int64_t key_count,
+                                   bool reset_sums)
+{
+  constexpr auto max_offset =
+    std::numeric_limits<std::ptrdiff_t>::max() / static_cast<int64_t>(sizeof(double));
+  if (!reset_sums || rows < 262'144 || rows > exact::kMaxRows ||
+      key_count < 512 || key_count > 16'384 || (columns != 1 && columns != 4) || lda < columns ||
+      lda > (max_offset - (columns - 1)) / (rows - 1)) {
+    return 0;
+  }
+  return key_count * columns * 2 * sizeof(digit_t);
+}
+
+template <typename KeyIt, typename Weight, typename Workspace = rrbk_no_caller_workspace>
 bool try_reduce(const double* matrix,
                 int64_t lda,
                 KeyIt keys,
@@ -463,49 +481,44 @@ bool try_reduce(const double* matrix,
                 double* output,
                 cudaStream_t stream,
                 bool reset,
-                bool dry_run)
+                bool dry_run,
+                Workspace workspace = {})
 {
-  constexpr auto max_offset =
-    std::numeric_limits<std::ptrdiff_t>::max() / static_cast<int64_t>(sizeof(double));
-  if (!reset || weights != nullptr || rows < 262'144 || rows > exact::kMaxRows ||
-      key_count < 512 || key_count > 16'384 || (columns != 1 && columns != 4) || lda < columns ||
-      lda > (max_offset - (columns - 1)) / (rows - 1) ||
-      reinterpret_cast<std::uintptr_t>(output) % alignof(digit_t) != 0) {
-    return false;
-  }
+  const auto bytes = workspace_bytes(lda, rows, columns, key_count, reset);
+  if (weights != nullptr || bytes == 0 || reinterpret_cast<std::uintptr_t>(output) % alignof(digit_t) != 0) { return false; }
   const int n = static_cast<int>(rows);
   const int count = static_cast<int>(key_count);
   const auto cells = count * columns;
-  rmm::device_buffer scratch(2 * sizeof(digit_t) * cells, stream);
-  if (dry_run) { return true; }
-  auto* low = static_cast<digit_t*>(scratch.data());
-  auto* outer = low + cells;
-  RAFT_CUDA_TRY(cudaMemsetAsync(scratch.data(), 0, scratch.size(), stream));
+  rrbk_with_temporary_storage(bytes, stream, dry_run, workspace, [&](void* memory) {
+    auto* low = static_cast<digit_t*>(memory);
+    auto* outer = low + cells;
+    RAFT_CUDA_TRY(cudaMemsetAsync(memory, 0, bytes, stream));
 
-  cudaStreamCaptureStatus capture{};
-  RAFT_CUDA_TRY(cudaStreamIsCapturing(stream, &capture));
-  const auto launch = [&]<int Columns>() {
-    // The public reset clears the output used as the signed q52 middle word.
-    const int blocks = std::min((n * Columns + kThreads - 1) / kThreads, 8192);
-    scatter<Columns><<<blocks, kThreads, 0, stream>>>(
-      matrix, lda, keys, n, static_cast<unsigned>(count), output, low, outer);
-    RAFT_CUDA_TRY(cudaPeekAtLastError());
+    cudaStreamCaptureStatus capture{};
+    RAFT_CUDA_TRY(cudaStreamIsCapturing(stream, &capture));
+    const auto launch = [&]<int Columns>() {
+      // The public reset clears the output used as the signed q52 middle word.
+      const int blocks = std::min((n * Columns + kThreads - 1) / kThreads, 8192);
+      scatter<Columns><<<blocks, kThreads, 0, stream>>>(
+        matrix, lda, keys, n, static_cast<unsigned>(count), output, low, outer);
+      RAFT_CUDA_TRY(cudaPeekAtLastError());
 
-    if (capture == cudaStreamCaptureStatusNone) {
-      constexpr int kSmall = Columns == 1 ? 128 : 64;
-      const bool launched =
-        count <= 2048 ? try_finish_dsm<Columns, kSmall>(
-                          matrix, lda, keys, n, count, output, low, outer, stream)
-                      : try_finish_dsm<Columns, 256>(
-                          matrix, lda, keys, n, count, output, low, outer, stream);
-      if (launched) { return; }
-    }
-    finish_windowed<Columns><<<(count + kBandKeys - 1) / kBandKeys, kThreads, 0, stream>>>(
-      matrix, lda, keys, n, count, output, low, outer);
-    RAFT_CUDA_TRY(cudaPeekAtLastError());
-  };
-  if (columns == 1) { launch.template operator()<1>(); }
-  else { launch.template operator()<4>(); }
+      if (capture == cudaStreamCaptureStatusNone) {
+        constexpr int kSmall = Columns == 1 ? 128 : 64;
+        const bool launched =
+          count <= 2048 ? try_finish_dsm<Columns, kSmall>(
+                            matrix, lda, keys, n, count, output, low, outer, stream)
+                        : try_finish_dsm<Columns, 256>(
+                            matrix, lda, keys, n, count, output, low, outer, stream);
+        if (launched) { return; }
+      }
+      finish_windowed<Columns><<<(count + kBandKeys - 1) / kBandKeys, kThreads, 0, stream>>>(
+        matrix, lda, keys, n, count, output, low, outer);
+      RAFT_CUDA_TRY(cudaPeekAtLastError());
+    };
+    if (columns == 1) { launch.template operator()<1>(); }
+    else { launch.template operator()<4>(); }
+  });
   return true;
 }
 

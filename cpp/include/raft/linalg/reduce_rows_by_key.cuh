@@ -11,9 +11,14 @@
 
 #include <raft/core/detail/macros.hpp>
 #include <raft/core/device_mdspan.hpp>
+#include <raft/core/device_span.hpp>
 #include <raft/core/resource/cuda_stream.hpp>
 #include <raft/core/resource/dry_run_flag.hpp>
 #include <raft/core/resources.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <type_traits>
 
 namespace raft {
 namespace linalg {
@@ -114,6 +119,98 @@ void reduce_rows_by_key(const DataIteratorT d_A,
                      d_sums,
                      stream,
                      reset_sums);
+}
+
+/**
+ * @brief Returns the caller-workspace capacity for an eligible narrow row reduction.
+ *
+ * Use the same stride, dimensions, weighting and reset mode as the reduction. The result
+ * includes enough padding for any byte alignment and is zero for shapes that use the
+ * ordinary allocator-backed dispatch. The query uses only the supplied metadata.
+ *
+ * Currently the eligible paths are selected FP32 and FP64 reset reductions with
+ * one or four columns. The row and key ranges are the ranges of the corresponding
+ * narrow algorithms. Other types and shapes may be passed to the reduction overload.
+ *
+ * @tparam T Input and output value type.
+ * @param[in] lda Input row stride in elements.
+ * @param[in] nrows Number of input rows.
+ * @param[in] ncols Number of input columns.
+ * @param[in] nkeys Number of output keys.
+ * @param[in] weighted Whether the call has a non-null weight pointer.
+ * @param[in] reset_sums Whether the call resets the output.
+ * @return Required bytes, or zero for an ineligible call.
+ */
+template <typename T>
+std::size_t reduce_rows_by_key_workspace_size(std::int64_t lda,
+                                             std::int64_t nrows,
+                                             std::int64_t ncols,
+                                             std::int64_t nkeys,
+                                             bool weighted = false,
+                                             bool reset_sums = true)
+{
+  std::size_t bytes = 0;
+  if constexpr (std::is_same_v<T, float>) {
+    if (reset_sums && ncols == 1 && lda >= 1 && nrows >= 2 && nrows <= (int64_t{1} << 24) &&
+        nkeys > 100 && nkeys <= 10'000 &&
+        !detail::rrbk_make_priv_plan<float>(nrows, ncols, nkeys).ok) {
+      bytes = detail::rrbk_plan_compact_scratch(nkeys, nkeys).bytes();
+    } else {
+      bytes = detail::rrbk_fp_two_plane::make_workspace_plan(lda, nrows, ncols, nkeys, reset_sums).bytes;
+    }
+  } else if constexpr (std::is_same_v<T, double>) {
+    bytes = weighted ? detail::rrbk_certified54::workspace_bytes(lda, nrows, ncols, nkeys, reset_sums)
+                     : detail::rrbk_add52_three_limb::workspace_bytes(lda, nrows, ncols, nkeys, reset_sums);
+  }
+  return bytes == 0 ? 0 : bytes + detail::rrbk_workspace_alignment - 1;
+}
+
+/**
+ * @brief Reduces rows by key with optional caller-owned device workspace.
+ *
+ * The allocator-backed overload defines the arithmetic and output layout. An eligible
+ * narrow path uses workspace when it can fit the required aligned allocation. An empty
+ * or insufficient span and other shapes use the ordinary stream and resource behavior.
+ * No part of the supplied span is retained after enqueueing the operations.
+ *
+ * The workspace must reside on the current device and must not overlap any input or
+ * output. Keep it alive until the operation completes on stream, and until all captured
+ * graph executions that refer to it complete. Sequential calls on one stream may reuse
+ * the span. Use disjoint spans for overlapping operations.
+ *
+ * @param[in] d_A Input matrix.
+ * @param[in] lda Input row stride in elements.
+ * @param[in] d_keys Input row labels.
+ * @param[in] d_weights Optional input row weights.
+ * @param[in] nrows Number of input rows.
+ * @param[in] ncols Number of input columns.
+ * @param[in] nkeys Number of output keys.
+ * @param[out] d_sums Output sums in key-major order.
+ * @param[in] stream CUDA stream.
+ * @param[in,out] workspace Caller-owned bytes. Capacity can be queried with
+ *                            reduce_rows_by_key_workspace_size.
+ * @param[in] reset_sums Whether to reset the output.
+ * @param[in] dry_run Follow the ordinary dry-run allocation rules for fallback paths.
+ *                    With sufficient workspace, the selected narrow path allocates
+ *                    nothing and touches neither the output nor workspace.
+ */
+template <typename DataIteratorT, typename KeysIteratorT, typename WeightT, typename SumsT, typename IdxT>
+void reduce_rows_by_key(const DataIteratorT d_A,
+                        IdxT lda,
+                        const KeysIteratorT d_keys,
+                        const WeightT* d_weights,
+                        IdxT nrows,
+                        IdxT ncols,
+                        IdxT nkeys,
+                        SumsT* d_sums,
+                        cudaStream_t stream,
+                        raft::device_span<std::byte> workspace,
+                        bool reset_sums,
+                        bool dry_run = false)
+{
+  detail::reduce_rows_by_key(
+    d_A, lda, d_keys, d_weights, nullptr, nrows, ncols, nkeys, d_sums, stream,
+    reset_sums, dry_run, workspace);
 }
 
 /**

@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include "reduce_rows_by_key_workspace.cuh"
+
 #include "reduce_rows_by_key_fixed_residual.cuh"
 
 namespace raft::linalg::detail::rrbk_certified54 {
@@ -172,7 +174,24 @@ RAFT_KERNEL finish(DataIt matrix,
 
 // The caller supplies a cleared output. Returning false selects the existing
 // exact dispatcher for unweighted, non-reset, or out-of-scope shapes.
-template <typename DataIt, typename KeyIt, typename Weight>
+inline std::size_t workspace_bytes(int64_t lda,
+                                   int64_t rows,
+                                   int64_t columns,
+                                   int64_t key_count,
+                                   bool reset_sums)
+{
+  constexpr auto max_matrix_offset    = std::numeric_limits<std::ptrdiff_t>::max() / sizeof(double);
+  constexpr int64_t max_scratch_cells = (1ll << 20) / sizeof(digit_t);
+  if (!reset_sums || rows < 262144 || rows > exact::kMaxRows ||
+      key_count < 512 || key_count > 16384 || (columns != 1 && columns != 4) ||
+      key_count > max_scratch_cells / columns || lda < columns ||
+      (rows > 1 && lda > (max_matrix_offset - (columns - 1)) / (rows - 1))) {
+    return 0;
+  }
+  return key_count * columns * sizeof(digit_t);
+}
+
+template <typename DataIt, typename KeyIt, typename Weight, typename Workspace = rrbk_no_caller_workspace>
 bool try_reduce(DataIt matrix,
                 int64_t lda,
                 KeyIt keys,
@@ -183,38 +202,32 @@ bool try_reduce(DataIt matrix,
                 double* output,
                 cudaStream_t stream,
                 bool reset_sums,
-                bool dry_run = false)
+                bool dry_run = false,
+                Workspace workspace = {})
 {
-  constexpr auto max_matrix_offset    = std::numeric_limits<std::ptrdiff_t>::max() / sizeof(double);
-  constexpr int64_t max_scratch_cells = (1ll << 20) / sizeof(digit_t);
-  if (!reset_sums || weights == nullptr || rows < 262144 || rows > exact::kMaxRows ||
-      key_count < 512 || key_count > 16384 || (columns != 1 && columns != 4) ||
-      key_count > max_scratch_cells / columns || lda < columns ||
-      (rows > 1 && lda > (max_matrix_offset - (columns - 1)) / (rows - 1))) {
-    return false;
-  }
+  const auto bytes = workspace_bytes(lda, rows, columns, key_count, reset_sums);
+  if (weights == nullptr || bytes == 0) { return false; }
   const int n        = rows;
   const int count    = key_count;
-  const size_t bytes = key_count * columns * sizeof(digit_t);
-  rmm::device_buffer scratch(bytes, stream);
-  if (dry_run) { return true; }
-  auto* certificates = static_cast<digit_t*>(scratch.data());
-  RAFT_CUDA_TRY(cudaMemsetAsync(certificates, 0, bytes, stream));
-  auto launch = [&]<int Columns>() {
-    const int needed = (n * Columns + kThreads - 1) / kThreads;
-    const int blocks = needed < 8192 ? needed : 8192;
-    scatter<Columns>
-      <<<blocks, kThreads, 0, stream>>>(matrix, lda, keys, weights, n, count, output, certificates);
-    RAFT_CUDA_TRY(cudaPeekAtLastError());
-    finish<Columns><<<(count + kBandKeys - 1) / kBandKeys, kThreads, 0, stream>>>(
-      matrix, lda, keys, weights, n, count, output, certificates);
-    RAFT_CUDA_TRY(cudaPeekAtLastError());
-  };
-  if (columns == 1) {
-    launch.template operator()<1>();
-  } else {
-    launch.template operator()<4>();
-  }
+  rrbk_with_temporary_storage(bytes, stream, dry_run, workspace, [&](void* memory) {
+    auto* certificates = static_cast<digit_t*>(memory);
+    RAFT_CUDA_TRY(cudaMemsetAsync(certificates, 0, bytes, stream));
+    auto launch = [&]<int Columns>() {
+      const int needed = (n * Columns + kThreads - 1) / kThreads;
+      const int blocks = needed < 8192 ? needed : 8192;
+      scatter<Columns>
+        <<<blocks, kThreads, 0, stream>>>(matrix, lda, keys, weights, n, count, output, certificates);
+      RAFT_CUDA_TRY(cudaPeekAtLastError());
+      finish<Columns><<<(count + kBandKeys - 1) / kBandKeys, kThreads, 0, stream>>>(
+        matrix, lda, keys, weights, n, count, output, certificates);
+      RAFT_CUDA_TRY(cudaPeekAtLastError());
+    };
+    if (columns == 1) {
+      launch.template operator()<1>();
+    } else {
+      launch.template operator()<4>();
+    }
+  });
   return true;
 }
 
