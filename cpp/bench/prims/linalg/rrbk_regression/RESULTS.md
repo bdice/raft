@@ -18,7 +18,10 @@ SPDX-License-Identifier: Apache-2.0
 The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 162.2 µs versus 25.2 µs upstream.
 
 <!-- round7-direct-checks -->
-The seventh build produced the same fingerprints on the GB300 and Ada for all 752 reductions. The Ada materialized 720 inputs and generated the remaining 32 full-size inputs on demand. The native unit build passed 66 tests. [Numerical checks and exact test source](results/gb300-2026-12-03/round7-direct-checks.zip)
+The seventh build produced the same fingerprints on the GB300 and Ada for all 752 reductions. The Ada materialized 720 inputs and generated the remaining 32 full-size inputs on demand. The native unit build passed 66 tests. All 752 native reductions matched their sweep fingerprint in five additional byte-for-byte comparisons. The seventh build also reproduced the complete centroid arrays over three fits at all 25 shapes on the GB300. [Numerical checks and exact test source](results/gb300-2026-12-03/round7-direct-checks.zip)
+
+<!-- round7-reviewed-source -->
+The source on the fork includes a subsequent correction to the FP64 residual kernel. It now checks a 64-bit label before narrowing it. The regression test uses a label of 2³² + 3, which previously contributed to valid key 3. The corrected source passed all 67 native tests, including both output-reset modes for this case. On 16 narrow FP64 grid cases, the corrected and frozen seventh builds produced identical fingerprints across 20 timed samples each. The 777-case table above uses the frozen seventh build. [Corrected source, regression fixture and paired timings](results/gb300-2026-12-03/round7-reviewed-source-checks.zip)
 
 ## Sixth full sweep
 

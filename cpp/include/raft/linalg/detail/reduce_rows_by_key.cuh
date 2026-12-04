@@ -6,7 +6,10 @@
 #pragma once
 
 #include "reduce_rows_by_key_bucket.cuh"
+#include "reduce_rows_by_key_certified.cuh"
 #include "reduce_rows_by_key_fixed_residual.cuh"
+#include "reduce_rows_by_key_fp32_four.cuh"
+#include "reduce_rows_by_key_scratch.cuh"
 
 #include <raft/core/detail/macros.hpp>
 #include <raft/core/error.hpp>
@@ -19,10 +22,9 @@
 #include <rmm/device_uvector.hpp>
 
 #include <cooperative_groups.h>
-#include <cuda/atomic>
-
 #include <cub/device/device_radix_sort.cuh>
 #include <cub/device/device_scan.cuh>
+#include <cuda/atomic>
 
 #include <algorithm>
 #include <climits>
@@ -75,8 +77,9 @@ inline constexpr bool is_floating_point_v =
 //
 // Deterministic reduction by key.
 //
-// Every path gives the same bits on every run and on every GPU: no floating-point atomic has more
-// than one writer, and every work split and summation order depends only on (nrows, ncols, nkeys).
+// The ordered reductions use fixed row partitions and explicit rounding. The
+// parallel accumulators combine exact integer or bounded fixed-point terms.
+// Alternate launch configurations preserve the arithmetic of the selected path.
 //
 
 /** Accumulates a * w + acc with one rounding. nvcc contracts `acc += a * w` differently per
@@ -351,6 +354,338 @@ bool rrbk_can_launch_priv_cluster(Kernel kernel, cudaLaunchConfig_t const& confi
   return max_size >= kPrivCohortSize;
 }
 
+// Interleaved key panels keep the distinction between each warp's private
+// table and each feature plane. The measured 100-key case uses five panels.
+constexpr int kKeyPanelCopies  = 3;
+constexpr int kKeyPanelParts   = 128;
+constexpr int kKeyPanelThreads = kKeyPanelCopies * WarpSize;
+
+template <int Columns, int KeysPerPanel, int Panels, int FixedKeys = 0>
+struct rrbk_key_panel_shape {
+  static constexpr int columns    = Columns;
+  static constexpr int panel_keys = KeysPerPanel;
+  static constexpr int panels     = Panels;
+  static constexpr int lanes      = Columns / 4;
+  static constexpr int cells      = KeysPerPanel * Columns;
+  static constexpr size_t bytes   = sizeof(float) * cells * kKeyPanelCopies;
+  static_assert(bytes <= kPrivSmemBytes);
+  static_assert(FixedKeys == 0 || FixedKeys == KeysPerPanel * Panels);
+
+  HDI static int keys(int key_count) { return FixedKeys == 0 ? key_count : FixedKeys; }
+  DI static bool valid_output(int key, int key_count) { return FixedKeys != 0 || key < key_count; }
+};
+
+template <typename Shape, bool Cluster, bool Weighted, typename KeyIt>
+RAFT_KERNEL rrbk_key_panel_partials(const float* matrix,
+                                    KeyIt keys,
+                                    const float* weights,
+                                    int rows,
+                                    int key_count,
+                                    int rows_per_part,
+                                    int active_parts,
+                                    float* partials)
+{
+  constexpr int kAhead = 8;
+  extern __shared__ __align__(16) unsigned char key_panel_storage[];
+  auto* priv      = reinterpret_cast<float*>(key_panel_storage);
+  key_count       = Shape::keys(key_count);
+  const int panel = blockIdx.y;
+  const int part  = blockIdx.x;
+  const int first = part < active_parts ? part * rows_per_part : rows;
+  const int end   = first + min(rows_per_part, rows - first);
+  const int copy  = threadIdx.x / WarpSize;
+  const int lane  = threadIdx.x % WarpSize;
+  for (int cell = threadIdx.x; cell < Shape::cells * kKeyPanelCopies; cell += kKeyPanelThreads) {
+    priv[cell] = 0.0f;
+  }
+  __syncthreads();
+
+  if (lane < Shape::lanes) {
+    constexpr int stride = Shape::panel_keys * Shape::lanes;
+    auto* mine           = priv + copy * Shape::cells + lane;
+    for (int start = first + copy; start < end; start += kKeyPanelCopies * kAhead) {
+      float4 values[kAhead];
+      float row_weights[kAhead];
+      int slots[kAhead];
+#pragma unroll
+      for (int u = 0; u < kAhead; ++u) {
+        const int row  = start + u * kKeyPanelCopies;
+        const auto key = row < end ? static_cast<uint64_t>(keys[row]) : UINT64_MAX;
+        slots[u]       = -1;
+        if (key < static_cast<uint64_t>(key_count)) {
+          const int valid_key = static_cast<int>(key);
+          if (valid_key % Shape::panels == panel) {
+            slots[u]         = (valid_key / Shape::panels) * Shape::lanes;
+            const auto* from = matrix + row * Shape::columns + lane * 4;
+            values[u]        = *reinterpret_cast<const float4*>(from);
+            if constexpr (Weighted) { row_weights[u] = weights[row]; }
+          }
+        }
+      }
+#pragma unroll
+      for (int u = 0; u < kAhead; ++u) {
+        if (slots[u] >= 0) {
+          auto* sum       = mine + slots[u];
+          const auto v    = values[u];
+          const float w   = Weighted ? row_weights[u] : 1.0f;
+          sum[0]          = rrbk_fma(v.x, w, sum[0]);
+          sum[stride]     = rrbk_fma(v.y, w, sum[stride]);
+          sum[2 * stride] = rrbk_fma(v.z, w, sum[2 * stride]);
+          sum[3 * stride] = rrbk_fma(v.w, w, sum[3 * stride]);
+        }
+      }
+    }
+  }
+  __syncthreads();
+
+  const auto shared_index = [](int cell) {
+    const int key     = cell / Shape::columns;
+    const int feature = cell % Shape::columns;
+    return ((feature % 4) * Shape::panel_keys + key) * Shape::lanes + feature / 4;
+  };
+  const auto output_key = [panel](int cell) {
+    return (cell / Shape::columns) * Shape::panels + panel;
+  };
+  const int outputs = key_count * Shape::columns;
+  for (int cell = threadIdx.x; cell < Shape::cells; cell += kKeyPanelThreads) {
+    const int key = output_key(cell);
+    if (!Shape::valid_output(key, key_count)) { continue; }
+    const int at = shared_index(cell);
+    float sum    = 0.0f;
+#pragma unroll
+    for (int p = 0; p < kKeyPanelCopies; ++p) {
+      sum = rrbk_rank_add(sum, priv[p * Shape::cells + at]);
+    }
+    if constexpr (Cluster) {
+      // Each output reads every one of its copies before reusing copy zero.
+      priv[at] = sum;
+    } else {
+      const int output = key * Shape::columns + cell % Shape::columns;
+      partials[static_cast<size_t>(part) * outputs + output] = sum;
+    }
+  }
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+  if constexpr (Cluster) {
+    auto cluster = cooperative_groups::this_cluster();
+    cluster.sync();
+    constexpr int segment = ceildiv(Shape::cells, kPrivCohortSize * WarpSize) * WarpSize;
+    const int begin       = cluster.block_rank() * segment;
+    const int stop        = begin + segment < Shape::cells ? begin + segment : Shape::cells;
+    auto* out             = partials + static_cast<size_t>(part / kPrivCohortSize) * outputs;
+    for (int cell = begin + threadIdx.x; cell < stop; cell += kKeyPanelThreads) {
+      const int key = output_key(cell);
+      if (!Shape::valid_output(key, key_count)) { continue; }
+      const int at = shared_index(cell);
+      float sum    = 0.0f;
+#pragma unroll
+      for (int rank = 0; rank < kPrivCohortSize; ++rank) {
+        sum = rrbk_rank_add(sum, cluster.map_shared_rank(priv, rank)[at]);
+      }
+      out[key * Shape::columns + cell % Shape::columns] = sum;
+    }
+    cluster.sync();
+  }
+#endif
+}
+
+template <int Columns, bool Weighted, typename KeyIt>
+RAFT_KERNEL rrbk_key_panel_replay(
+  const float* matrix, KeyIt keys, const float* weights, int rows, float* sums)
+{
+  // A finite FP32 product is an integer multiple of 2^-298. Its integer
+  // magnitude needs 554 bits and summing at most 2^21 rows needs 575.
+  // Each base-2^40 digit sum fits in a signed 64-bit word.
+  constexpr rrbk_bins_plan plan{rrbk_exact_double::kDigitBits, 149, 15};
+  constexpr int kThreads = 256;
+  __shared__ unsigned long long digits[Columns][plan.nbins];
+  __shared__ unsigned flags[Columns];
+  __shared__ bool replay[Columns];
+  const auto key          = static_cast<uint64_t>(blockIdx.x);
+  auto* output            = sums + key * Columns;
+  const bool needs_replay = threadIdx.x < Columns && !isfinite(output[threadIdx.x]);
+  if (threadIdx.x < Columns) { replay[threadIdx.x] = needs_replay; }
+  if (__syncthreads_or(needs_replay) == 0) { return; }
+
+  for (int i = threadIdx.x; i < Columns * plan.nbins; i += kThreads) {
+    digits[i / plan.nbins][i % plan.nbins] = 0;
+  }
+  if (threadIdx.x < Columns) { flags[threadIdx.x] = 0; }
+  __syncthreads();
+
+  const int lane = threadIdx.x % WarpSize;
+  for (int row = threadIdx.x / WarpSize; row < rows; row += kThreads / WarpSize) {
+    int matches = 0;
+    if (lane == 0) { matches = static_cast<uint64_t>(keys[row]) == key; }
+    if (!__shfl_sync(0xffffffffu, matches, 0)) { continue; }
+    const float weight = Weighted ? weights[row] : 1.0f;
+    const unsigned wb  = __float_as_uint(weight);
+    const unsigned we  = (wb >> 23) & 255u;
+    const auto wm      = (wb & 0x7fffffu) | (we == 0 ? 0u : 0x800000u);
+    const auto* input  = matrix + row * Columns;
+#pragma unroll
+    for (int c = lane; c < Columns; c += WarpSize) {
+      if (!replay[c]) { continue; }
+      const float value = input[c];
+      const unsigned vb = __float_as_uint(value);
+      const unsigned ve = (vb >> 23) & 255u;
+      if (we == 255u || ve == 255u) {
+        atomicOr(flags + c, rrbk_nonfinite_flags(__float_as_uint(__fmul_rn(value, weight))));
+      } else {
+        const auto vm = (vb & 0x7fffffu) | (ve == 0 ? 0u : 0x800000u);
+        const int shift =
+          (we == 0 ? 0 : static_cast<int>(we) - 1) + (ve == 0 ? 0 : static_cast<int>(ve) - 1);
+        rrbk_exact_double::add_shifted(
+          static_cast<unsigned long long>(vm) * wm,
+          shift,
+          ((vb ^ wb) >> 31) != 0,
+          [&](int limb, unsigned long long digit) { atomicAdd(digits[c] + limb, digit); });
+      }
+    }
+  }
+  __syncthreads();
+  if (needs_replay) {
+    const unsigned special = flags[threadIdx.x];
+    output[threadIdx.x]    = special == 0
+                               ? rrbk_round_raw_bins(digits[threadIdx.x], plan)
+                               : rrbk_compact_finish_raw(digits[threadIdx.x], special, 0.0f, plan);
+  }
+}
+
+template <typename Shape, bool Weighted, typename KeyIt>
+void rrbk_key_panel_reduce(const float* matrix,
+                           KeyIt keys,
+                           const float* weights,
+                           int rows,
+                           int key_count,
+                           float* sums,
+                           cudaStream_t stream,
+                           bool dry_run)
+{
+  const int outputs               = key_count * Shape::columns;
+  const int rows_per_part         = ceildiv(rows, kKeyPanelParts);
+  const int parts                 = ceildiv(rows, rows_per_part);
+  const int cohorts               = ceildiv(parts, kPrivCohortSize);
+  constexpr auto clustered_kernel = rrbk_key_panel_partials<Shape, true, Weighted, KeyIt>;
+  constexpr auto portable_kernel  = rrbk_key_panel_partials<Shape, false, Weighted, KeyIt>;
+  cudaLaunchAttribute layout{};
+  layout.id               = cudaLaunchAttributeClusterDimension;
+  layout.val.clusterDim.x = kPrivCohortSize;
+  layout.val.clusterDim.y = layout.val.clusterDim.z = 1;
+  const dim3 clustered_grid(cohorts * kPrivCohortSize, Shape::panels);
+  const dim3 block(kKeyPanelThreads);
+  cudaLaunchConfig_t config{};
+  config.gridDim          = clustered_grid;
+  config.blockDim         = block;
+  config.dynamicSmemBytes = Shape::bytes;
+  config.stream           = stream;
+  config.attrs            = &layout;
+  config.numAttrs         = 1;
+  const bool clustered    = rrbk_can_launch_priv_cluster(clustered_kernel, config);
+  const int stored        = clustered ? cohorts : parts;
+  rmm::device_uvector<float> partials(static_cast<size_t>(stored) * outputs, stream);
+  if (clustered) {
+    raft::launch_kernel({stream, Shape::bytes, dry_run, {layout}},
+                        clustered_grid,
+                        block,
+                        clustered_kernel,
+                        matrix,
+                        keys,
+                        weights,
+                        rows,
+                        key_count,
+                        rows_per_part,
+                        parts,
+                        partials.data());
+  } else {
+    raft::launch_kernel({stream, Shape::bytes, dry_run},
+                        dim3(parts, Shape::panels),
+                        block,
+                        portable_kernel,
+                        matrix,
+                        keys,
+                        weights,
+                        rows,
+                        key_count,
+                        rows_per_part,
+                        parts,
+                        partials.data());
+  }
+  const auto merge = clustered ? rrbk_ordered_partials_kernel<float, int, false, false>
+                               : rrbk_ordered_partials_kernel<float, int, true, false>;
+  raft::launch_kernel({stream, 0, dry_run},
+                      dim3(ceildiv(outputs, WarpSize)),
+                      dim3(WarpSize, 8),
+                      merge,
+                      static_cast<const float*>(partials.data()),
+                      stored,
+                      outputs,
+                      sums,
+                      static_cast<const unsigned*>(nullptr),
+                      Shape::columns);
+  raft::launch_kernel({stream, 0, dry_run},
+                      dim3(key_count),
+                      dim3(256),
+                      rrbk_key_panel_replay<Shape::columns, Weighted, KeyIt>,
+                      matrix,
+                      keys,
+                      weights,
+                      rows,
+                      sums);
+}
+
+template <typename DataIt, typename KeyIt, typename Weight, typename Sum>
+bool rrbk_try_key_panel(DataIt matrix,
+                        int64_t stride,
+                        KeyIt keys,
+                        const Weight* weights,
+                        int64_t rows,
+                        int64_t columns,
+                        int64_t key_count,
+                        Sum* sums,
+                        cudaStream_t stream,
+                        bool dry_run,
+                        bool reset_sums)
+{
+  if constexpr (std::is_same_v<Sum, float> && std::is_same_v<Weight, float> &&
+                (std::is_same_v<DataIt, const float*> || std::is_same_v<DataIt, float*>)) {
+    if (!reset_sums || stride != columns || rows < 262'144 || rows > 2'097'152 ||
+        !raft::is_aligned(matrix, 16)) {
+      return false;
+    }
+    const int count = static_cast<int>(key_count);
+    const int nrows = static_cast<int>(rows);
+    if (columns == 100 && key_count == 128) {
+      using shape = rrbk_key_panel_shape<100, 32, 4, 128>;
+      if (weights != nullptr) {
+        rrbk_key_panel_reduce<shape, true>(
+          matrix, keys, weights, nrows, count, sums, stream, dry_run);
+      } else {
+        rrbk_key_panel_reduce<shape, false>(
+          matrix, keys, weights, nrows, count, sums, stream, dry_run);
+      }
+      return true;
+    }
+    if (columns == 128 && weights != nullptr && 63 <= key_count && key_count <= 101) {
+      auto launch = [&]<int Panels, int FixedKeys = 0>() {
+        using shape = rrbk_key_panel_shape<128, 20, Panels, FixedKeys>;
+        rrbk_key_panel_reduce<shape, true>(
+          matrix, keys, weights, nrows, count, sums, stream, dry_run);
+      };
+      if (count == 100) {
+        launch.template operator()<5, 100>();
+      } else {
+        switch (ceildiv(count, 20)) {
+          case 4: launch.template operator()<4>(); break;
+          case 5: launch.template operator()<5>(); break;
+          default: launch.template operator()<6>();
+        }
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
 template <typename DataIt, typename KeyIt, typename Weight, typename Sum, typename Index>
 void rrbk_priv_whole_rows(DataIt data,
                           Index stride,
@@ -556,131 +891,6 @@ constexpr int64_t kBinsMaxGrid = 8192;
 /** Upper bound on the integer accumulator, in bytes, for the exact-bin path. */
 constexpr int64_t kBinsMaxBytes = int64_t{16} << 20;
 
-struct rrbk_bins_plan {
-  int bw    = 0;  // bits per bin
-  int off   = 0;  // shift of the bin grid in units of 2^-149
-  int nbins = 0;  // int64 words per output
-};
-
-// The last bin only receives the high part of a split mantissa, which has at most 23 bits.
-// With bw >= 25, ceil(log2(nrows)) <= 37, so its signed sum fits after a three-bit shift.
-HDI bool rrbk_pack_nonfinite(rrbk_bins_plan pl) { return pl.bw >= 25; }
-
-/**
- * Bin layout for nrows rows. A finite float x is m * 2^(l - off - 149) with an integer mantissa
- * m < 2^24 and l in [0, 254 + off). Bin b holds units of 2^(b * bw - off - 149). One product adds
- * less than 2^bw to each of at most two bins, so with bw <= 62 - ceil(log2(nrows)) no bin can
- * overflow an int64.
- */
-template <typename IdxT>
-rrbk_bins_plan rrbk_make_bins_plan(IdxT nrows)
-{
-  int log2n = 0;
-  while ((IdxT{1} << log2n) < nrows) {
-    ++log2n;
-  }
-  rrbk_bins_plan pl{};
-  pl.bw = std::min(40, 62 - log2n);
-  // Bin edge at leading exponent -9, so products of typical magnitude take one atomic.
-  pl.off   = ((117 / pl.bw + 1) * pl.bw - 117) % pl.bw;
-  pl.nbins = (253 + pl.off) / pl.bw + 2;
-  return pl;
-}
-
-/** Round the normalized signed limbs directly to binary32, including subnormals and ties. */
-DI float rrbk_round_bins(const unsigned long long* bins,
-                         int first,
-                         long long carry,
-                         rrbk_bins_plan pl)
-{
-  if (first == pl.nbins && carry == 0) { return 0.0f; }
-  const bool negative = carry < 0;
-  const unsigned sign = negative ? 0x80000000u : 0u;
-  const auto mask     = (1ull << pl.bw) - 1;
-  // The first nonzero limb consumes the borrow when the signed value is negated.
-  const auto high = negative ? 0ull - static_cast<unsigned long long>(carry) - (first < pl.nbins)
-                             : static_cast<unsigned long long>(carry);
-  auto magnitude  = [&](int limb) {
-    if (limb == pl.nbins) { return high; }
-    if (!negative || limb < first) { return bins[limb]; }
-    return (0ull - bins[limb] - (limb > first)) & mask;
-  };
-  int last = pl.nbins;
-  while (magnitude(last) == 0) {
-    --last;
-  }
-  const int leading    = last * pl.bw + 63 - __clzll(magnitude(last));
-  const int cut        = max(pl.off, leading - 23);
-  int word             = min(cut / pl.bw, pl.nbins);
-  const int shift      = cut - word * pl.bw;
-  unsigned significand = static_cast<unsigned>(magnitude(word) >> shift);
-  for (int bits = pl.bw - shift; word < last && bits < 24; bits += pl.bw) {
-    significand |= static_cast<unsigned>(magnitude(++word)) << bits;
-  }
-  significand &= 0xffffffu;
-  if (cut > 0) {
-    const int guard_bit  = cut - 1;
-    const int guard_word = min(guard_bit / pl.bw, pl.nbins);
-    const bool guard     = (magnitude(guard_word) >> (guard_bit - guard_word * pl.bw)) & 1ull;
-    const int trailing   = first * pl.bw + __ffsll(static_cast<long long>(magnitude(first))) - 1;
-    if (guard && (trailing < guard_bit || (significand & 1u))) { ++significand; }
-  }
-  int exponent = max(0, leading - pl.off - 22);
-  if (significand == 0x1000000u) {
-    significand >>= 1;
-    ++exponent;
-  }
-  if (exponent >= 255) { return __uint_as_float(sign | 0x7f800000u); }
-  // A subnormal that rounds to 0x800000 naturally becomes the smallest normal.
-  const unsigned mantissa = exponent == 0 ? significand : significand & 0x7fffffu;
-  return __uint_as_float(sign | (static_cast<unsigned>(exponent) << 23) | mantissa);
-}
-
-constexpr unsigned kBinsPosInf = 1u;
-constexpr unsigned kBinsNegInf = 2u;
-constexpr unsigned kBinsNaN    = 4u;
-
-DI unsigned rrbk_nonfinite_flags(unsigned bits)
-{
-  return (bits & 0x7fffffu) != 0 ? kBinsNaN : ((bits >> 31) ? kBinsNegInf : kBinsPosInf);
-}
-
-template <typename IdxT>
-DI void rrbk_add_bin(float x,
-                     unsigned long long* acc,
-                     IdxT stride,
-                     unsigned* nonfinite,
-                     IdxT output,
-                     rrbk_bins_plan pl)
-{
-  const auto lo_mask = (1ull << pl.bw) - 1;
-  const unsigned u   = __float_as_uint(x);
-  const unsigned e   = (u >> 23) & 0xffu;
-  // Merge classifications with an order-independent operation and canonicalize any NaN.
-  if (e == 0xffu) {
-    const auto flags = rrbk_nonfinite_flags(u);
-    if (rrbk_pack_nonfinite(pl)) {
-      atomicOr(acc + (pl.nbins - 1) * stride, static_cast<unsigned long long>(flags));
-    } else {
-      atomicOr(nonfinite + output, flags);
-    }
-    return;
-  }
-  const unsigned long long m = (u & 0x7fffffu) | (e != 0 ? 0x800000u : 0u);
-  if (m == 0) { return; }
-  const int l                 = static_cast<int>(e != 0 ? e : 1u) - 1 + pl.off;
-  const int b                 = l / pl.bw;
-  const unsigned long long v  = m << (l - b * pl.bw);
-  const unsigned long long lo = v & lo_mask;
-  const unsigned long long hi = v >> pl.bw;
-  const bool neg              = (u >> 31) != 0;
-  if (lo != 0) { atomicAdd(acc + b * stride, neg ? 0ull - lo : lo); }
-  if (hi != 0) {
-    const auto high = (b + 1 == pl.nbins - 1 && rrbk_pack_nonfinite(pl)) ? hi << 3 : hi;
-    atomicAdd(acc + (b + 1) * stride, neg ? 0ull - high : high);
-  }
-}
-
 /**
  * Adds every rounded product x = a * w as an exact integer: its mantissa shifted to its exponent
  * and split across at most two int64 bins. Integer addition is associative, so the order of the
@@ -816,7 +1026,7 @@ void rrbk_bins(DataIteratorT d_A,
   const IdxT n_acc      = nkeys * pl.nbins * ncols;
   const auto flag_bytes = rrbk_pack_nonfinite(pl) ? 0 : sizeof(unsigned) * nkeys * ncols;
   const auto bytes      = sizeof(unsigned long long) * n_acc + flag_bytes;
-  rmm::device_buffer scratch(bytes, st);
+  rrbk_scratch_buffer scratch(bytes, st, !dry_run && ncols == 16 && nkeys >= 512);
   auto* acc       = static_cast<unsigned long long*>(scratch.data());
   auto* nonfinite = flag_bytes == 0 ? nullptr : reinterpret_cast<unsigned*>(acc + n_acc);
   if (!dry_run) { RAFT_CUDA_TRY(cudaMemsetAsync(scratch.data(), 0, bytes, st)); }
@@ -1012,30 +1222,6 @@ DI void rrbk_compact_put(unsigned long long* raw,
     magnitude >>= count;
     shift = 0;
   }
-}
-
-DI float rrbk_compact_finish_raw(unsigned long long* raw,
-                                 unsigned flags,
-                                 float previous,
-                                 rrbk_bins_plan plan)
-{
-  if (flags != 0) {
-    if (!isfinite(previous)) { flags |= rrbk_nonfinite_flags(__float_as_uint(previous)); }
-    return __uint_as_float(flags == kBinsPosInf   ? 0x7f800000u
-                           : flags == kBinsNegInf ? 0xff800000u
-                                                  : 0x7fc00000u);
-  }
-  if (!isfinite(previous)) { return previous; }
-  const unsigned long long mask = (1ull << plan.bw) - 1ull;
-  long long carry = 0;
-  int first = plan.nbins;
-  for (int b = 0; b < plan.nbins; ++b) {
-    const long long digit = static_cast<long long>(raw[b]) + carry;
-    carry = digit >> plan.bw;
-    raw[b] = static_cast<unsigned long long>(digit) & mask;
-    if (first == plan.nbins && raw[b] != 0) { first = b; }
-  }
-  return previous + rrbk_round_bins(raw, first, carry, plan);
 }
 
 template <int Cols>
@@ -2065,7 +2251,8 @@ void rrbk_csr(DataIteratorT d_A,
   const auto partials_offset = reserve(sizeof(SumsT) * max_parts * ncols);
   const auto counters_offset = reserve(sizeof(unsigned) * nkeys * n_tiles);
   const auto tmp_offset      = reserve(std::max(sort_bytes, scan_bytes));
-  rmm::device_buffer storage(scratch_bytes, st);
+  rrbk_scratch_buffer storage(
+    scratch_bytes, st, !dry_run && (ncols == 16 || ncols == 64) && nkeys >= 512);
   auto* scratch     = static_cast<char*>(storage.data());
   auto* keys        = reinterpret_cast<uint32_t*>(scratch + keys_offset);
   auto* keys_alt    = reinterpret_cast<uint32_t*>(scratch + keys_alt_offset);
@@ -3041,6 +3228,9 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
                "Too many keys");
   // IdxT may be unsigned or 32-bit; all paths index with int64_t.
   const int64_t m = nrows, n = ncols, k = nkeys, ld = lda;
+  if (rrbk_try_key_panel(d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run, reset_sums)) {
+    return;
+  }
   // On wide FP32 input, a column-tiled private reduction rereads keys and weights
   // for each tile. The sorted row path amortizes the sort over the full matrix.
   const bool wide_float = std::is_same_v<SumsT, float> && m >= 65'536 && n >= 512 && k <= 128;
@@ -3070,6 +3260,13 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
     return;
   }
   if constexpr (std::is_same_v<SumsT, float>) {
+    if constexpr (std::is_same_v<DataIteratorT, const float*> ||
+                  std::is_same_v<DataIteratorT, float*>) {
+      if (rrbk_fp_two_plane::try_reduce(
+            d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run, reset_sums)) {
+        return;
+      }
+    }
     if (n <= 16 && k * n * rrbk_make_bins_plan(m).nbins * 8 <= kBinsMaxBytes) {
       if (rrbk_try_compact(d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run, reset_sums)) { return; }
       rrbk_bins(d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run, reset_sums);
@@ -3089,6 +3286,19 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
   constexpr bool kIsDoublePointer =
     std::is_same_v<DataIteratorT, const double*> || std::is_same_v<DataIteratorT, double*>;
   if constexpr (std::is_same_v<SumsT, double> && kIsDoublePointer) {
+    if (rrbk_certified54::try_reduce(static_cast<const double*>(d_A),
+                                     ld,
+                                     d_keys,
+                                     d_weights,
+                                     m,
+                                     n,
+                                     k,
+                                     d_sums,
+                                     st,
+                                     reset_sums,
+                                     dry_run)) {
+      return;
+    }
     if (rrbk_fixed_residual::try_reduce(static_cast<const double*>(d_A), ld, d_keys, d_weights,
           m, n, k, d_sums, st, reset_sums, dry_run)) { return; }
     if (rrbk_bucket::try_reduce(

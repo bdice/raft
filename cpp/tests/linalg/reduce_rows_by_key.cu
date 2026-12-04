@@ -768,47 +768,57 @@ TEST(ReduceRowsByKey, SingleTileRowListsResetEmptyAndOccupiedKeys)
   EXPECT_EQ(std::memcmp(output.data(), expected.data(), output.size() * sizeof(float)), 0);
 }
 
-TEST(ReduceRowsByKey, FourColumnExactRoundingAcrossInputLayouts)
+namespace {
+void check_four_column_rounding(int rows, bool weighted)
 {
   constexpr int columns = 4;
   constexpr int keys    = 10'000;
-  constexpr int rows    = 6;
+  constexpr int planted_rows               = 6;
   const float infinity  = std::numeric_limits<float>::infinity();
   const float max       = std::numeric_limits<float>::max();
   const float tiny      = std::numeric_limits<float>::denorm_min();
   const float nan       = std::bit_cast<float>(0x7fc01234u);
-  const float input[rows][columns] = {{1, -1, 1, infinity},
-                                      {0x1p-24f, -0x1p-24f, tiny, -max},
-                                      {0x1p-54f, -0x1p-54f, -1, -max},
-                                      {infinity, max, tiny, nan},
-                                      {-infinity, max, -tiny, 0},
-                                      {1, 0, -tiny, 0}};
-  const uint32_t labels[rows] = {127, 127, 127, 128, 128, 128};
+  const float input[planted_rows][columns] = {{1, -1, 1, infinity},
+                                              {0x1p-24f, -0x1p-24f, tiny, -max},
+                                              {0x1p-54f, -0x1p-54f, -1, -max},
+                                              {infinity, max, tiny, nan},
+                                              {-infinity, max, -tiny, 0},
+                                              {1, 0, -tiny, 0}};
+  const uint32_t labels[planted_rows]      = {127, 127, 127, 128, 128, 128};
   const uint32_t expected[] = {0x3f800001u, 0xbf800001u, 0x00000001u, 0x7f800000u,
                                0x7fc00000u, 0x7f800000u, 0x80000001u, 0x7fc00000u};
   raft::resources handle;
   const auto stream = resource::get_cuda_stream(handle).get();
   rmm::device_uvector<uint32_t> device_keys(rows, stream);
   rmm::device_uvector<float> sums(keys * columns, stream);
-  raft::update_device(device_keys.data(), labels, rows, stream);
+  std::vector<uint32_t> all_keys(rows, 0);
+  std::copy_n(labels, planted_rows, all_keys.begin());
+  raft::update_device(device_keys.data(), all_keys.data(), rows, stream);
+  rmm::device_uvector<float> device_weights(weighted ? rows : 0, stream);
+  std::vector<float> weights(weighted ? rows : 0, 1.0f);
+  if (weighted) { raft::update_device(device_weights.data(), weights.data(), rows, stream); }
   // Offset 1 forces scalar loads even at stride 4. NaN padding exposes overreads.
   for (const auto [stride, offset] : {std::pair{4, 0}, std::pair{4, 1}, std::pair{7, 0}}) {
     std::vector<float> host(offset + rows * stride, nan);
     for (int row = 0; row < rows; ++row) {
+      std::fill_n(host.begin() + offset + row * stride, columns, 0.0f);
+    }
+    for (int row = 0; row < planted_rows; ++row) {
       std::copy_n(input[row], columns, host.begin() + offset + row * stride);
     }
     rmm::device_uvector<float> device_input(host.size(), stream);
     raft::update_device(device_input.data(), host.data(), host.size(), stream);
-    detail::reduce_rows_by_key(device_input.data() + offset,
-                               stride,
-                               device_keys.data(),
-                               static_cast<char*>(nullptr),
-                               rows,
-                               columns,
-                               keys,
-                               sums.data(),
-                               stream,
-                               true);
+    reduce_rows_by_key(device_input.data() + offset,
+                       stride,
+                       device_keys.data(),
+                       weighted ? device_weights.data() : nullptr,
+                       static_cast<char*>(nullptr),
+                       rows,
+                       columns,
+                       keys,
+                       sums.data(),
+                       stream,
+                       true);
     float actual[2 * columns];
     raft::update_host(actual, sums.data() + 127 * columns, 2 * columns, stream);
     resource::sync_stream(handle, stream);
@@ -817,6 +827,19 @@ TEST(ReduceRowsByKey, FourColumnExactRoundingAcrossInputLayouts)
         << "stride=" << stride << " offset=" << offset << " output=" << i;
     }
   }
+}
+
+}  // namespace
+
+TEST(ReduceRowsByKey, FourColumnExactRoundingAcrossInputLayouts)
+{
+  check_four_column_rounding(6, false);
+}
+
+TEST(ReduceRowsByKey, LargeFourColumnReductionsRoundMidpointsAndExceptionalValues)
+{
+  check_four_column_rounding(262'147, false);
+  check_four_column_rounding(262'147, true);
 }
 
 namespace {
@@ -988,6 +1011,11 @@ TEST(ReduceRowsByKey, WeightedFP64ResidualReplaysExceptionalFiniteProducts)
   check_weighted_fp64_extremes(12, 512, false);
 }
 
+TEST(ReduceRowsByKey, LargeWeightedFP64ReductionReplaysExceptionalFiniteProducts)
+{
+  check_weighted_fp64_extremes(262'147, 1'000, false);
+}
+
 TEST(ReduceRowsByKey, WeightedFP64BucketsReplayExceptionalFiniteProducts)
 {
   check_weighted_fp64_extremes(12, 65536, true);
@@ -1141,6 +1169,102 @@ TEST(ReduceRowsByKey, WideRowListsReplayOverflowAndKeep64BitLabels)
     EXPECT_EQ(result[1], reset ? std::numeric_limits<float>::infinity() : largest);
     EXPECT_EQ(result[2], 0.0f);
     EXPECT_EQ(std::bit_cast<uint32_t>(result[columns]), reset ? 0u : 0x80000000u);
+  }
+}
+
+TEST(ReduceRowsByKey, FP32FourColumnHybridRejectsAliased64BitLabels)
+{
+  constexpr int rows     = 262'147;
+  constexpr int columns  = 4;
+  constexpr int stride   = 7;
+  constexpr uint64_t hot = 379;
+  constexpr auto inf     = std::numeric_limits<float>::infinity();
+  constexpr auto tiny    = std::numeric_limits<float>::denorm_min();
+  std::vector<uint64_t> labels(rows, hot);
+  std::vector<float> matrix(size_t{rows} * stride + 1, 0.0f);
+  std::vector<float> weights(rows, 0.5f);
+  labels[3]              = (uint64_t{1} << 32) | hot;
+  labels[4]              = std::numeric_limits<uint64_t>::max();
+  matrix[1]              = 2.0f;
+  matrix[2]              = inf;
+  matrix[3]              = 2 * tiny;
+  matrix[4]              = -0.0f;
+  matrix[1 + stride]     = 0x1p-23f;
+  matrix[2 + stride]     = -inf;
+  matrix[1 + 3 * stride] = 10.0f;
+  matrix[1 + 4 * stride] = 20.0f;
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle);
+  rmm::device_uvector<uint64_t> device_labels(labels.size(), stream);
+  rmm::device_uvector<float> data(matrix.size(), stream), w(weights.size(), stream);
+  update_device(device_labels.data(), labels.data(), labels.size(), stream);
+  update_device(data.data(), matrix.data(), matrix.size(), stream);
+  update_device(w.data(), weights.data(), weights.size(), stream);
+  for (int keys : {8192, 10000, 10001, 16384}) {
+    SCOPED_TRACE(::testing::Message() << "keys=" << keys);
+    std::vector<uint32_t> expected(keys * columns, 0u);
+    expected[hot * columns]     = 0x3f800000u;  // An FP32 tie rounds to even.
+    expected[hot * columns + 1] = 0x7fc00000u;
+    expected[hot * columns + 2] = 1u;
+    std::vector<float> result(expected.size());
+    rmm::device_uvector<float> sums(result.size(), stream);
+    for (int repeat = 0; repeat < 2; ++repeat) {
+      reduce_rows_by_key(data.data() + 1,
+                         stride,
+                         device_labels.data(),
+                         w.data(),
+                         nullptr,
+                         rows,
+                         columns,
+                         keys,
+                         sums.data(),
+                         stream.get());
+      update_host(result.data(), sums.data(), result.size(), stream);
+      resource::sync_stream(handle);
+      for (std::size_t cell = 0; cell < expected.size(); ++cell) {
+        ASSERT_EQ(std::bit_cast<uint32_t>(result[cell]), expected[cell]) << "cell=" << cell;
+      }
+    }
+  }
+}
+
+TEST(ReduceRowsByKey, FP64FixedResidualRejectsAliasedWideLabels)
+{
+  constexpr int rows = 4, cols = 1, keys = 512;
+  constexpr uint64_t hot = 3, empty = 4, alias = uint64_t{1} << 32;
+  const uint64_t labels[rows] = {hot, alias + hot, hot, alias + empty};
+  const double weights[rows]  = {1.0, 1.0, 0.5, 1.0};
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle);
+  rmm::device_uvector<uint64_t> device_labels(rows, stream);
+  rmm::device_uvector<double> data(rows, stream), w(rows, stream), sums(keys, stream);
+  update_device(device_labels.data(), labels, rows, stream);
+  update_device(w.data(), weights, rows, stream);
+  for (bool cold : {false, true}) {
+    // The nonzero tiny product rounds to zero and forces exact weighted replay.
+    const double input[rows] = {
+      0.25, 1.0, cold ? std::numeric_limits<double>::denorm_min() : 0.0, 2.0};
+    update_device(data.data(), input, rows, stream);
+    for (bool reset : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << "cold=" << cold << " reset=" << reset);
+      std::vector<double> initial(keys, 7.0), actual(keys);
+      update_device(sums.data(), initial.data(), keys, stream);
+      reduce_rows_by_key(data.data(),
+                         cols,
+                         device_labels.data(),
+                         w.data(),
+                         nullptr,
+                         rows,
+                         cols,
+                         keys,
+                         sums.data(),
+                         stream.get(),
+                         reset);
+      update_host(actual.data(), sums.data(), keys, stream);
+      resource::sync_stream(handle);
+      EXPECT_EQ(actual[hot], reset ? 0.25 : 7.25);
+      EXPECT_EQ(actual[empty], reset ? 0.0 : 7.0);
+    }
   }
 }
 

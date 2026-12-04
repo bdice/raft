@@ -319,6 +319,55 @@ __device__ __forceinline__ double rounded_product(const double* matrix,
   return weights == nullptr ? value : __dmul_rn(value, static_cast<double>(weights[row]));
 }
 
+// Accumulate one CTA-selected tile of exact replay outputs. The caller
+// owns the cell mapping and any barrier between the tile's final stores
+// and the next tile's initialization.
+template <int Columns,
+          bool Weighted,
+          int Bins,
+          int Threads,
+          typename KeyIt,
+          typename Weight,
+          typename Map>
+__device__ __forceinline__ void accumulate_replay_tile(const double* matrix,
+                                                       int64_t lda,
+                                                       KeyIt keys,
+                                                       const Weight* weights,
+                                                       int rows,
+                                                       unsigned first_key,
+                                                       unsigned keys_here,
+                                                       int active,
+                                                       digit_t (*digits)[Bins],
+                                                       unsigned* special,
+                                                       Map map)
+{
+  const int local = threadIdx.x;
+  if (local < active) { special[local] = 0; }
+  for (int slot = local; slot < active * Bins; slot += Threads) {
+    digits[slot / Bins][slot % Bins] = 0;
+  }
+  __syncthreads();
+  for (int row = local; row < rows; row += Threads) {
+    const auto relative_key = static_cast<uint64_t>(keys[row]) - first_key;
+    if (relative_key >= keys_here) { continue; }
+#pragma unroll
+    for (int col = 0; col < Columns; ++col) {
+      const int target = map(static_cast<int>(relative_key), col);
+      if (target < 0 || target >= active) { continue; }
+      const double value = matrix[static_cast<int64_t>(row) * lda + col];
+      auto add = [&](int index, digit_t term) { atomicAdd(&digits[target][index], term); };
+      unsigned nonfinite;
+      if constexpr (Weighted) {
+        nonfinite = add_weighted_product(value, static_cast<double>(weights[row]), add);
+      } else {
+        nonfinite = add_product(bits_of(value), add);
+      }
+      if (nonfinite != 0) { atomicOr(special + target, nonfinite); }
+    }
+  }
+  __syncthreads();
+}
+
 }  // namespace raft::linalg::detail::rrbk_exact_double
 
 namespace raft::linalg::detail::rrbk_fixed_residual {
@@ -377,6 +426,7 @@ RAFT_KERNEL accumulate(const double* matrix,
                        KeyIt keys,
                        const Weight* weights,
                        int rows,
+                       unsigned key_count,
                        digit_t term_limit,
                        double* high,
                        digit_t* residuals,
@@ -387,7 +437,9 @@ RAFT_KERNEL accumulate(const double* matrix,
   const int row = linear / Columns;
   if (row >= rows) { return; }
   const int col = linear % Columns;
-  const unsigned key = static_cast<unsigned>(keys[row]);
+  const auto label = static_cast<uint64_t>(keys[row]);
+  if (label >= key_count) { return; }
+  const auto key = static_cast<unsigned>(label);
   if constexpr (!ReuseOutput) {
     if (col == 0) { exact::mark_seen(seen, key); }
   }
@@ -532,30 +584,21 @@ RAFT_KERNEL finish(const double* matrix,
       if (!__syncthreads_or(replay_this_cell)) { continue; }
     }
     const int replay_key = base_key + offset / Columns;
-    if (local < ReplayCells) { special[local] = 0; }
-    for (int slot = local; slot < ReplayCells * Bins; slot += kFinishThreads) {
-      digits[slot / Bins][slot % Bins] = 0;
-    }
-    __syncthreads();
-    for (int row = local; row < rows; row += kFinishThreads) {
-      const auto relative_key = static_cast<unsigned>(keys[row]) - replay_key;
-      if (relative_key >= (ReplayCells / Columns)) { continue; }
-  #pragma unroll
-      for (int col = 0; col < Columns; ++col) {
+    exact::accumulate_replay_tile<Columns, Weighted, Bins, kFinishThreads>(
+      matrix,
+      lda,
+      keys,
+      weights,
+      rows,
+      replay_key,
+      ReplayCells / Columns,
+      ReplayCells,
+      digits,
+      special,
+      [&](int relative_key, int col) {
         const int target = relative_key * Columns + col;
-        if (flagged[offset + target] == 0) { continue; }
-        const double value = matrix[static_cast<int64_t>(row) * lda + col];
-        auto add = [&](int index, digit_t term) { atomicAdd(&digits[target][index], term); };
-        unsigned nonfinite;
-        if constexpr (Weighted) {
-          nonfinite = exact::add_weighted_product(value, static_cast<double>(weights[row]), add);
-        } else {
-          nonfinite = exact::add_product(exact::bits_of(value), add);
-        }
-        if (nonfinite != 0) { atomicOr(special + target, nonfinite); }
-      }
-    }
-    __syncthreads();
+        return flagged[offset + target] != 0 ? target : -1;
+      });
     if (replay_this_cell) {
       finish_exact<ReuseOutput, Bins, Origin>(output + cell + offset, digits[local], special[local]);
     }
@@ -600,9 +643,17 @@ bool try_reduce(const double* matrix,
   auto launch = [&]<bool ReuseOutput, int Columns>() {
     constexpr int kBlock = 256;
     const auto grid = static_cast<unsigned>((rows * Columns + kBlock - 1) / kBlock);
-    accumulate<ReuseOutput, Columns><<<grid, kBlock, 0, stream>>>(
-      matrix, lda, input_keys, weights, static_cast<int>(rows), term_limit, high, residuals, seen,
-      fallback);
+    accumulate<ReuseOutput, Columns><<<grid, kBlock, 0, stream>>>(matrix,
+                                                                  lda,
+                                                                  input_keys,
+                                                                  weights,
+                                                                  static_cast<int>(rows),
+                                                                  static_cast<unsigned>(keys),
+                                                                  term_limit,
+                                                                  high,
+                                                                  residuals,
+                                                                  seen,
+                                                                  fallback);
     RAFT_CUDA_TRY(cudaPeekAtLastError());
     auto finish_launch = [&]<bool Weighted>() {
       constexpr int kBandKeys = (Weighted ? kWeightedFinishCells : kFinishCells) / Columns;
