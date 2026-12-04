@@ -1988,7 +1988,7 @@ bool rrbk_try_short_grouped(DataIteratorT data,
                           sums);
     };
     auto dispatch = [&](auto aligned) {
-      if (weights == nullptr && columns <= 1024) {
+      if (weights == nullptr) {
         if (columns <= 256) {
           launch_listed(std::integral_constant<int, 8>{}, aligned);
         } else {
