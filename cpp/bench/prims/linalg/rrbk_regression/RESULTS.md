@@ -19,6 +19,12 @@ The largest relative slowdown was weighted uniform FP32 at 10,000 keys and 4 col
 
 A separate GB300 verification ran five byte-for-byte comparisons at each of the 752 reduction shapes. All matched each other and the full-sweep fingerprints. Three complete fits also produced identical centroid arrays at all 25 training shapes on the GB300. [Direct reduction checks](results/gb300-2026-12-03/round4-bytewise-reductions.csv) · [Training fingerprints](results/gb300-2026-12-03/round4-training-repeatability.csv)
 
+## Nsight kernel measurements
+
+The archive includes 11 GB300 scenarios with original Nsight Systems and Compute reports and their CSV exports. Times in this section come from instrumented captures. The heatmap gates use independent, unprofiled CUDA-event timings. [Native reports with SHA-256 manifest](results/gb300-2026-12-03/nsight-reports.tar.gz) · [Systems breakdown](results/gb300-2026-12-03/nsight-systems-summary.csv) · [Compute counters](results/gb300-2026-12-03/nsight-compute-summary.csv)
+
+At 10,000 keys and four weighted FP64 columns, upstream launched one scatter kernel. Systems measured 18.08 µs and Compute measured 2.37 TB/s of DRAM traffic on uniform keys. At 64 weighted FP32 columns the third-sweep CSR gather alone took 75.4 µs, with another 65.0 µs across the sort, offset, scan and input-preparation kernels. Compute measured 3.83 TB/s in the gather. The paired unprofiled upstream time at this width is about 74 µs. Improving only the host allocation would leave the gather and sorting work on the GPU.
+
 ## Third full sweep, December 3
 
 **746 of 777 cases met the 10% upstream limit. All 25 balanced training fits passed.** The GB300 ran upstream `b74966fb`, reviewed PR head `315cede8`, and the revised RAFT kernels in rotated order. The closest training fit was 10,000 clusters by 128 features, at 262.7 ms versus 239.5 ms upstream (1.0965×). The reviewed PR exceeded the limit in 14 of the 25 fits in this sweep. [45,495 timing samples](results/gb300-2026-12-03/round3-timings.csv.gz) · [Case medians](results/gb300-2026-12-03/round3-medians.csv)
@@ -63,7 +69,7 @@ The shared row-list implementation in commit `cb296de5` met the limit in 18 of 2
 
 Nsight Systems counted 672 short row-list reductions in the 1,000-cluster, 768-feature fit. Their combined GPU time was 43.64 ms, or 25.2% of kernel time. The fused nearest-neighbor kernel accounted for 48.1%. Nsight Compute measured one row-list launch at 69.86 µs, 56 registers per thread, 15.8% achieved warp occupancy and 1.42 TB/s of DRAM traffic. The unprofiled fit and reduction timings determine performance-gate status. [Nsight Systems kernel and API summaries](results/gb300-2026-12-03/nsys.csv) · [Nsight Compute counters and units](results/gb300-2026-12-03/ncu.csv)
 
-The ablation archive includes the unprofiled samples, per-grid gate counts, and exact source patches for 60 measured variants. Each patch was reapplied to the recorded base commit and its SHA-256 checked against the compiled header. It includes the full 512-case small-key sweep. [Ablation data and source patches](results/gb300-2026-12-03/ablations.zip)
+The ablation archive includes the unprofiled samples, per-grid gate counts, and exact source patches for 102 measured variants. Each patch was reapplied to the recorded base commit and its SHA-256 checked against the compiled header. It includes the full 512-case small-key sweep. [Ablation data and source patches](results/gb300-2026-12-03/ablations.zip)
 
 ## Second full sweep, December 3
 
