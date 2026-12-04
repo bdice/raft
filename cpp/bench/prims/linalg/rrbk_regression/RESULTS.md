@@ -21,6 +21,8 @@ The source changes internal linkage on five implementation kernels in four heade
 
 ### Heatmaps after four paired reruns
 
+The side-by-side heatmap shows what changed at 1,000 and 10,000 keys. Both panels use GB300 measurements and divide each implementation's median by its paired upstream median. The historical comparison column below also includes the reviewers' GPU models. [Reviewed PR and fork on the same GB300](results/gb300-2026-12-03/round14-rdc-recheck-cuvs-reviewed-focus.png)
+
 We repeated all 24 shapes initially above 1.06× upstream, rotating the upstream and fork processes across four rounds. The fresh pooled time ratio for the cuML outlier above was 0.960×. The figures use those fresh medians for all 24 selected shapes. The other 753 cells keep their original measurements.
 
 | Grid | Within 10% | Worst time / upstream | GB300 and historical review |
@@ -95,6 +97,8 @@ On four adversarial 64-column inputs, GB300 and Ada produced identical bytes on 
 Two experimental 64-column folds correctly rounded every adversarial output on both GPUs, including the cancellation, midpoint and nonfinite cases above. They also passed the 65,538-row split-key and graph-replay checks. Their arithmetic and replay cost exceeded the performance budget. At 10,000 uniform keys the weighted medians were 570.8 µs using directed FP64 intervals and 707.7 µs using a maximum-magnitude error bound. The paired controls were 217.2 µs for the preceding fork and 74.4 µs upstream. Narrowing just the radix keys to 16 bits preserved the earlier arithmetic and took 204.9 µs in a separate run. [Native timings, both GPU fixtures and exact source](results/gb300-2026-12-03/csr64-rounding-certificates.zip)
 
 ### Targeted FP32 and FP64 experiments
+
+The three narrow FP32 sign-plane variants reproduced the independent integer oracle for 1.8 million output words on each of GB300 and Ada, including cancellation, subnormals, nonfinite values and invalid row labels. [Numerical fixtures, exact source and per-device results](results/gb300-2026-12-03/round14-narrow-mass-oracles.zip)
 
 Sixteen additional GB300 pilots tested 26 compiled arms in 18,720 measurements. For uniform weighted FP32 at 10,000 keys and four columns, an exact two-plane implementation accumulated positive and negative magnitudes separately. Its fastest layout took 34.19 µs versus 36.61 µs for the prior fork and 19.07 µs upstream. On a separate run, a RAFT-owned scratch slot tied to one stream brought the previous four-column implementation to 29.31 µs. The one-column version reached 19.07 µs. For weighted FP64 at the same key count the slot took 30.32 µs at one column and 40.58 µs at four columns, against 23.20 and 23.17 µs upstream. The archive includes the previous fork, upstream controls and the full header for each experimental arm. [Timing samples, medians, kernels and executable hashes](results/gb300-2026-12-03/round14-followup-pilots.zip)
 
