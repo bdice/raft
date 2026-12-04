@@ -19,6 +19,12 @@ The largest relative slowdown was weighted uniform FP32 at 10,000 keys and 4 col
 
 A separate GB300 verification ran five byte-for-byte comparisons at each of the 752 reduction shapes. All matched each other and the full-sweep fingerprints. Three complete fits also produced identical centroid arrays at all 25 training shapes on the GB300. [Direct reduction checks](results/gb300-2026-12-03/round4-bytewise-reductions.csv) · [Training fingerprints](results/gb300-2026-12-03/round4-training-repeatability.csv)
 
+## Finite FP64 sums across intermediate overflow
+
+Two RAFT fixes preserve finite results through overflow in the narrow FP64 kernels. One retains the full significand and exponent for exceptional finite products. The other accumulates a pre-existing output in the exact replay before the final rounding and detects nonfinite intermediate sums in the bucket reduction. A four-column shuffle example returned `DBL_MAX` at reviewed `315cede8`, infinity at fork `77285ce1`, and `DBL_MAX` again at `80880708`.
+
+On RTX 1000 Ada, the fixed modular code matched all 80 public-API oracle cases. The previous fork matched 44, and the reviewed PR matched 38. Eight of the reviewed differences involved NaN bit patterns. All three builds preserved the absent keys and neighboring values. The complete CUDA reduction suite passed all 62 tests on Ada at the fixed checkpoint. [Source, per-revision audit results, build instructions and test logs](results/gb300-2026-12-03/fp64-overflow-audit.zip)
+
 ## Nsight kernel measurements
 
 The archive includes 11 GB300 scenarios with original Nsight Systems and Compute reports and their CSV exports. Times in this section come from instrumented captures. The heatmap gates use independent, unprofiled CUDA-event timings. [Native reports with SHA-256 manifest](results/gb300-2026-12-03/nsight-reports.tar.gz) · [Systems breakdown](results/gb300-2026-12-03/nsight-systems-summary.csv) · [Compute counters](results/gb300-2026-12-03/nsight-compute-summary.csv)
@@ -104,6 +110,12 @@ All four builds ran on the same GB300 in rotated order across 777 input configur
 - FP32 layout and FP64 packed buckets, FP32, 10,000 keys × 4 weighted columns, uniform 200.5 µs vs 19.8 µs upstream, Zipf 813.9 µs vs 223.9 µs upstream.
 
 The independent and combined FP64 builds both use the packed row-index version of the coarse-bucket proposal. The three training heatmaps include the B100 and H100 review references. For reductions, compare the isolated FP32 build with the published Ada and GB10 runs on [cuML](results/gb300-2026-12-03/proposal2-cuml-history.png) and [cuVS](results/gb300-2026-12-03/proposal2-cuvs-history.png), or use the FP64 comparisons for [cuML](results/gb300-2026-12-03/proposal3-packed-cuml-history.png) and [cuVS](results/gb300-2026-12-03/proposal3-packed-cuvs-history.png).
+
+### Original separate-buffer coarse buckets
+
+A separate three-way GB300 sweep measured the original FP64 coarse-bucket implementation, the unmodified fork at `248fd2da`, and upstream. The original implementation met the 10% limit in [266/512](results/gb300-2026-12-03/proposal3-original-cuml.png) cuML reductions, [159/240](results/gb300-2026-12-03/proposal3-original-cuvs.png) cuVS reductions, and [12/25](results/gb300-2026-12-03/proposal3-original-training.png) complete fits. At 10,000 keys and four weighted FP64 columns it measured uniform 772.3 µs versus 24.0 µs upstream and zipf 780.9 µs versus 363.2 µs upstream. [45,495 timing samples](results/gb300-2026-12-03/original-coarse-timings.csv.gz) · [Per-case medians](results/gb300-2026-12-03/proposal3-original-medians.csv)
+
+The reductions also have historical heatmaps against Ada and GB10 for [cuML](results/gb300-2026-12-03/proposal3-original-cuml-history.png) and [cuVS](results/gb300-2026-12-03/proposal3-original-cuvs-history.png). The training heatmap includes the B100 and H100 review. The verified source patch is `dp-coarse` in the [ablation archive](results/gb300-2026-12-03/ablations.zip).
 
 ## Four-column FP32 bins and FP64 coarse buckets, December 3
 
