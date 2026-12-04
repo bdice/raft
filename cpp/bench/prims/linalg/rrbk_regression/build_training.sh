@@ -18,6 +18,15 @@ libraries=(-L"$prefix/lib" -L"$cuda/lib64" -L"$cuda/lib")
 if [[ -n ${BENCHMARK_CUDA_HOST_COMPILER:-} ]]; then
   options+=(-ccbin "$BENCHMARK_CUDA_HOST_COMPILER")
 fi
+if [[ "$(realpath "$cuda")" != "$prefix" ]]; then
+  # RMM objects cross the prebuilt cuVS boundary. Use the environment's CCCL
+  # definitions when nvcc comes from a separate toolkit.
+  for target in "$prefix"/targets/*; do
+    if [[ -d "$target/include/cccl" ]]; then
+      options+=(-I"$target/include/cccl")
+    fi
+  done
+fi
 for target in "$cuda"/targets/*; do
   if [[ -d "$target/include" ]]; then
     options+=(-I"$target/include" -I"$target/include/cccl")
