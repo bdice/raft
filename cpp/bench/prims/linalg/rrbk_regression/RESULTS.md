@@ -65,6 +65,8 @@ For FP64 at 1,000 keys and 16 columns, merging the exponent survey with scatter 
 
 Five order-rotated rounds rechecked two unchanged paths that crossed 1.10× in the isolated FP64 sweep. Their pooled ratios fell to 0.65× for the 32-key, 32-column cuML case and 0.98× for the 100-key, 128-column cuVS case. The changed 1,000-key, 16-column FP64 path still took 103.5 µs unweighted and 109.3 µs weighted. Upstream took 65.2 and 67.2 µs. [All 240 fresh samples](results/gb300-2026-12-03/fp64-c16-r14-r14b-evidence.zip)
 
+The crossed FP64 experiment varied the row count, exponents, allocator and weighting. The three experimental builds matched the exact reference on all 20 cases. At one million rows, 1,000 keys and 16 weighted uniform columns, fusing the exponent survey with scatter while retaining the original allocator took 105.5 µs. The previous fork took 191.3 µs and upstream took 66.2 µs. On the mixed-power input at the same shape the fused build took 243.6 µs, the previous fork 219.1 µs and upstream 66.1 µs. [900 samples, per-case medians, numerical checks and Systems traces](results/gb300-2026-12-03/fp64-c16-r14c-crossed-evidence.zip)
+
 ### Register-prefetched row gathers
 
 Each kernel consumed a precomputed key-to-row index and accumulated rounded q41 units. Seven versions varied the block size, vector width, lookahead or L2 prefetch. The control used direct loads. The benchmark rotated all eight arms through twenty cold-cache samples on twelve input shapes and compared the entire output after every invocation.
