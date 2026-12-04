@@ -48,8 +48,19 @@ For the 10,000-key, 64-column fork capture, the kernel and memset durations sum 
 
 [Kernel counters, event boundaries and build fingerprints](results/gb300-2026-12-03/nsight-round14-coalesced.zip)
 
+<!-- round14-recheck -->
+Four fresh, order-balanced rounds repeated all 23 cases initially above 1.06× upstream. Of the 22 cuVS reductions, 21 remained above 1.10×. The balanced fit with 100 clusters and 128 features moved from 1.103× to 0.833× upstream. All cuML reductions had been below the recheck threshold. [Per-round medians](results/gb300-2026-12-03/round14-recheck-medians.csv) · [Fresh samples](results/gb300-2026-12-03/round14-recheck-samples.csv.gz)
+
 <!-- round14-direct-checks -->
 The combined fourteenth build produced the same fingerprints on the GB300 and Ada for all 752 reductions. The Ada materialized 720 inputs and generated the remaining 32 full-size inputs on demand. The native unit build passed 83 tests. All 752 native reductions matched their sweep fingerprint in five additional byte-for-byte comparisons. The combined build also reproduced the complete centroid arrays over three fits at all 25 shapes on the GB300. [Numerical checks and exact test source](results/gb300-2026-12-03/round14-direct-checks.zip)
+
+### Allocation, graph replay and 16-column arithmetic
+
+A CUDA Graph experiment measured eight weighted shapes. On uniform FP32 at 10,000 keys, one column took 19.1 µs upstream, 19.1 µs with explicit scratch and 19.6 µs with graph replay. Four columns took 19.1, 31.4 and 31.8 µs, respectively. Graph setup and upload were measured separately. The complete outputs of all three fork modes matched on each timed launch, and the graph also produced the correct output after its input values changed. The full-grid gate uses the original API in fresh processes. [672 timings, setup costs, source and hashes](results/gb300-2026-12-03/round14-narrow-graph.zip)
+
+Four paired rounds measured the isolated FP32 change at 1,000 keys and 16 columns. With uniform keys it reduced the unweighted median from 68.1 to 48.8 µs and the weighted median from 75.2 to 64.8 µs. The upstream median was 35.5 µs for both. With Zipf keys the new medians were 100.1 and 107.0 µs, against 371.3 µs upstream. Every candidate timing fingerprint matched the independent reference. [Rotated timings and cross-device fixtures](results/gb300-2026-12-03/round14-smallc16-target-evidence.zip)
+
+On the one-million-row weighted FP64 mixed-power input at 1,000 keys and 16 columns, loading column pairs during exact repair increased its Systems kernel duration from 129.6 to 181.8 µs. The scatter stayed within 0.3 µs of 97.3 µs. The entire reduction took 286.9 µs with paired loads, 247.0 µs with the previous fused repair, and 66.2 µs upstream. Both exact implementations stayed within 0.3 µs of each other on the benchmark lattice. These builds remain experimental. [432 rotated timings, exact checks and matched Systems measurements](results/gb300-2026-12-03/fp64-c16-r14d-recheck-evidence.zip)
 
 ## Sorted-label fix
 
@@ -68,6 +79,8 @@ The largest slowdown was the weighted uniform FP32 reduction at 10,000 keys and 
 The segmented and CSR paths now map every invalid label to the sentinel `nkeys` before narrowing it to 32 bits. The radix sort includes that sentinel when the key count is a power of two. The new test covers negative labels, 64-bit labels whose low bits name a valid key, empty groups, and all-invalid inputs for both sorted paths. All 83 unit tests passed on GB300 and Ada.
 
 On four adversarial 64-column inputs, GB300 and Ada produced identical bytes on three runs each. Against the exact sum of rounded products, the fixed-order floating-point fold still had 7–69 disagreements per case involving infinity or NaN, after ignoring NaN payload differences. It also lost a surviving subnormal after cancellation and rounded a value just above a midpoint down. [Directed tests, source, matched GPU results and numerical oracle](results/gb300-2026-12-03/round14-sorted-correctness.zip)
+
+Two experimental 64-column folds correctly rounded every adversarial output on both GPUs, including the cancellation, midpoint and nonfinite cases above. They also passed the 65,538-row split-key and graph-replay checks. Their arithmetic and replay cost exceeded the performance budget. At 10,000 uniform keys the weighted medians were 570.8 µs using directed FP64 intervals and 707.7 µs using a maximum-magnitude error bound. The paired controls were 217.2 µs for the preceding fork and 74.4 µs upstream. Narrowing just the radix keys to 16 bits preserved the earlier arithmetic and took 204.9 µs in a separate run. [Native timings, both GPU fixtures and exact source](results/gb300-2026-12-03/csr64-rounding-certificates.zip)
 
 ### Targeted FP32 and FP64 experiments
 
