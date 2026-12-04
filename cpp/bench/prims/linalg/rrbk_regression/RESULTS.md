@@ -66,6 +66,35 @@ The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys an
 
 All 752 direct reductions in the full GB300 sweep had the same output fingerprints as the modular chunked build. All 25 full fits repeated on GB300, and all ten comparable centroid fingerprints on each GPU matched the chunked build on that device. The public CUDA test and both Compute Sanitizer diagnostics passed with the one-key replay build. [Cross-device reduction checks](results/gb300-2026-12-03/round16-compact1-numerical-checks.zip) · [Centroid comparisons](results/gb300-2026-12-03/round16-compact1-cross-device-fits.zip) · [Instrumented cancellation test](results/gb300-2026-12-03/round16-c64-sanitizer.zip)
 
+### GB300 profiles for compact 64-column FP32 reductions
+
+The Systems and Compute captures used the upstream and fork binaries from the compact FP32 sweep. Each unprofiled median uses twenty cold-cache repetitions with one million uniform labels.
+
+| Keys × columns | Build | Unprofiled µs | Time with a kernel or memset active in Systems, µs | Profiled kernel | Its duration in Compute, µs |
+|---|---|---:|---:|---|---:|
+| 10,000 × 64 | Upstream | 74.336 | 72.065 | `sum_rows_by_key_kernel_rowmajor_elementwise` | 66.240 |
+| 10,000 × 64 | Fork | 241.216 | 174.912 | `rrbk_csr_reduce_kernel` | 83.520 |
+| 1,000 × 64 | Fork | 187.232 | 145.473 | `rrbk_csr_reduce_kernel` | 81.440 |
+| 1,000 × 64 | Upstream | 77.968 | 72.961 | `sum_rows_by_key_kernel_rowmajor_elementwise` | 70.976 |
+
+[Kernel counters, event boundaries and build fingerprints](results/gb300-2026-12-03/nsight-round16-bounded-compact1.zip)
+
+### Paired reruns and numerical checks
+
+**757/777 cases met the 10% limit after four paired reruns.** The reruns covered every case initially above 1.06× upstream (26 cases). The other 751 cells keep their original full-sweep measurements. Each ratio divides the fork median by the upstream median on the same GB300.
+
+| Grid | Within 10% | Worst time / upstream | Comparison with the review |
+|---|---:|---:|---|
+| [cuML](results/gb300-2026-12-03/round16-compact1-recheck-cuml.png) | 512/512 | 1.058× | [Ada and GB10 and GB300](results/gb300-2026-12-03/round16-compact1-recheck-cuml-history.png) |
+| [cuVS](results/gb300-2026-12-03/round16-compact1-recheck-cuvs.png) | 220/240 | 4.359× | [Ada and GB10 and GB300](results/gb300-2026-12-03/round16-compact1-recheck-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round16-compact1-recheck-training.png) | 25/25 | 1.064× | [B100 and H100 and GB300](results/gb300-2026-12-03/round16-compact1-recheck-training.png) |
+
+The largest remaining regression was the weighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 118.78 µs on the fork and 27.25 µs upstream (4.359×). [All 777 medians](results/gb300-2026-12-03/round16-compact1-recheck-all-medians.csv) · [Fresh samples](results/gb300-2026-12-03/round16-compact1-recheck-samples.csv.gz) · [Reviewed PR and fork on GB300](results/gb300-2026-12-03/round16-compact1-recheck-cuvs-reviewed-focus.png)
+
+For one million uniform FP64 rows, the unweighted 1,000-key, four-column reduction took 41.57 µs on the fork and 39.55 µs upstream (1.051×). At 1,000 keys and sixteen weighted columns it took 111.62 µs on the fork and 66.18 µs upstream (1.687×).
+
+All 752 reductions repeated bit for bit over five additional GB300 calls. Their fingerprints matched on Ada, including the 32 full-size inputs generated on demand. All 25 complete centroid arrays repeated over three GB300 fits per shape. The native build passed 83 unit tests. [Numerical verification archive](results/gb300-2026-12-03/round16-compact1-numerical-checks.zip)
+
 ## Bounded weighted and exact unweighted FP32 reductions
 
 At 64 columns and 1,000 or 10,000 keys, all eight GB300 output arrays matched the independent CPU model. The four unweighted arrays were correctly rounded. The four weighted arrays had a maximum absolute error of 0.4992 times FP32 epsilon times the sum of absolute rounded products. In a separate overflow and cancellation audit, the implementation corrected all 153 nonfinite-class errors seen with the earlier floating-point fold. It reproduced the minimum subnormal and rounded a value just above a midpoint correctly. [Numerical contracts, source and adverse tests](results/gb300-2026-12-03/round16-bounded-reviewed-adversarial.zip) · [Reproducible RAFT source patch](results/gb300-2026-12-03/round16-bounded-reviewed.patch.gz)
@@ -102,6 +131,14 @@ The Systems and Compute captures used the upstream and fork binaries from the bo
 Reducing the heavy-key threshold from 4,096 to 1,024 rows and its tile length from 1,024 to 512 rows reduced serial work on skewed inputs. At 1,000 keys, wide-exponent weighted Zipf took 595.6 µs, versus 1,146.0 µs for the previous one-light-key implementation. At 10,000 keys the same comparison was 701.5 versus 1,189.2 µs. The smaller tiles increased two seeded weighted Zipf medians by approximately 11% relative to the previous one-light-key build. Each allocation was 878,849 bytes smaller. The numerical checks covered every cell of 48 candidate and deterministic-control arrays. [Paired heatmap](results/gb300-2026-12-03/round16-c64-smaller-tiles.png) · [Raw timings, actual workspace requests, boundary tests and patch](results/gb300-2026-12-03/round16-c64-smaller-tiles.zip)
 
 The bounded sums and exact replay combine integers, so the row index can change order without changing the output. An alternative assigned per-key ranks with warp-aggregated atomic counters. At 10,000 uniform keys the two seeded medians improved by 7–8% relative to the modular chunked build. At 10,000 Zipf keys those medians increased by 13–17%. Across eight seeded and eight stress shapes, seven exceeded their deterministic control by more than 10%. The stress comparison used the original flat chunked implementation. All eight seeded fingerprints and every cell of the eight broad-input outputs matched the CPU model. [Row-index implementation, matched timing and numerical evidence](results/gb300-2026-12-03/round16-c64-ticket-comparison.zip)
+
+### Matched comparison of seven 64-column implementations
+
+A seven-arm GB300 run included the modular fork at `90f28e4a`, its earlier flat prototype, pinned upstream and four experimental builds. Three process-order rotations collected 1,008 cold timings across eight seeded shapes and eight wide- or sparse-exponent stress shapes. All 288 output arrays from the six deterministic arms matched the independent numerical model. [Seven-arm heatmap](results/gb300-2026-12-03/round16-c64-matched-replay.png) · [All medians, timings, model checks and source archives](results/gb300-2026-12-03/round16-c64-matched-replay.zip)
+
+The version using 512-row heavy-key tiles took 79.0–95.9% of the modular fork’s time on all eight seeded shapes. On wide-exponent Zipf at 10,000 keys it took 720.1 µs, or 1.081× the modular fork and 1.203× upstream. The three round ratios against the modular fork ranged from 1.035× to 1.130×. At 1,000 keys it took 674.0 µs on the same distribution, or 0.755× the modular fork.
+
+Another build put only the marked chunks in a device worklist and reused the expired radix-key buffer for the list. It preserved the exact chunk boundaries and matched the CPU reference on every checked output. The list improved both seeded uniform 10,000-key medians in its own four-round trial. In the seven-arm comparison, broad Zipf took 1.27–1.46× the modular fork’s time. [Worklist patch, numerical checks and separate seeded and broad timings](results/gb300-2026-12-03/round16-replay-worklist.zip)
 
 ### Paired reruns and numerical checks
 
