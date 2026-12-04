@@ -33,9 +33,33 @@ The largest relative slowdown was weighted uniform FP32 at 10,000 keys and 4 col
 
 A separate GB300 verification ran five byte-for-byte comparisons at each of the 752 reduction shapes. All matched each other and the full-sweep fingerprints. Three complete fits also produced identical centroid arrays at all 25 training shapes on the GB300. [Direct reduction checks](results/gb300-2026-12-03/round4-bytewise-reductions.csv) · [Training fingerprints](results/gb300-2026-12-03/round4-training-repeatability.csv)
 
+## Native GB300 full-array accuracy
+
+The checker covered 672 variant and shape pairs with 1,000,000 rows per pair and seed 3208. Every output cell was compared with the exact CPU sum of individually rounded products. The CUDA harness byte-compared all three timed calls with the warm-up before saving one output array for each check. The round-four core covers 512 cuML and 64 cuVS shapes. Each pilot was checked on 16 cuVS shapes for its dtype, with 1,000 or 10,000 keys, 1 or 4 columns, both key distributions and both weighting modes.
+
+Scaled error is absolute error divided by machine epsilon times the sum of absolute rounded products. Each case percentile uses nearest rank over finite outputs with positive norm. The p95 and p99 columns show the largest respective case percentiles in each row. Max scaled error and threshold counts cover individual output cells across the listed cases. Pooled percentiles would require per-element records.
+
+| Variant | Grid | Type | Cases | Cells | Exact rounded matches | Max case p95 | Max case p99 | Max scaled error | >1 / >8 / >32 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `round4-core-corrected` | cuml | FP32 | 256 | 231,540 | 42,743 | 0.053904 | 0.080981 | 0.19476 | 0 / 0 / 0 |
+| `round4-core-corrected` | cuml | FP64 | 256 | 231,540 | 32,489 | 0.11499 | 0.16676 | 0.31695 | 0 / 0 / 0 |
+| `round4-core-corrected` | cuvs | FP32 | 32 | 3,740,000 | 1,835,479 | 0.32224 | 0.46961 | 1.2538 | 29 / 0 / 0 |
+| `round4-core-corrected` | cuvs | FP64 | 32 | 3,740,000 | 1,250,646 | 0.40419 | 0.62949 | 2.4391 | 1,844 / 0 / 0 |
+| `dp-certified54-extended` | cuvs | FP64 | 16 | 220,000 | 196,370 | 0.14577 | 0.23658 | 2.1902 | 1 / 0 / 0 |
+| `fp-signed-vector-q18-parallel-replay` | cuvs | FP32 | 16 | 220,000 | 143,326 | 9.1032 | 13.682 | 31.197 | 52,994 / 2,964 / 0 |
+| `fp-signed-vector-q18-window-replay` | cuvs | FP32 | 16 | 220,000 | 143,326 | 9.1032 | 13.682 | 31.197 | 52,994 / 2,964 / 0 |
+| `round6-planes` | cuvs | FP32 | 16 | 220,000 | 220,000 | 0.1459 | 0.23899 | 0.49722 | 0 / 0 / 0 |
+| `fp-q23-carry-scalar` | cuvs | FP32 | 16 | 220,000 | 169,641 | 0.31524 | 0.47667 | 3.607 | 5 / 0 / 0 |
+| `fp-q23-carry-exact` | cuvs | FP32 | 16 | 220,000 | 220,000 | 0.1459 | 0.23899 | 0.49722 | 0 / 0 / 0 |
+
+All runs in the table had finite outputs and preserved canonical positive zero for empty cells. The separate FP64 input CLI check matched all 32 GB300 fingerprints to Ada and the independent CPU oracle across lattice, full-mantissa, mixed-power and wide-power inputs. It also passed eight legacy invocations and four invalid-option checks.
+The two q18 replay variants share all 16 output fingerprints.
+
+[Per-case metrics](results/gb300-2026-12-03/observed-native-accuracy-cases.csv) · [Grouped metrics](results/gb300-2026-12-03/observed-native-accuracy-summary.csv) · [Raw checker JSONL, reference fingerprints and reproducibility bundle](results/gb300-2026-12-03/observed-native-accuracy.zip)
+
 ## FP64 performance outside the review input lattice
 
-A separate GB300 experiment changed the distribution of input values while retaining one million rows, the same labels, and the same key and column counts. At 10,000 keys and four uniform columns, the fifth-sweep additive kernel took 31.4 µs on the fixed lattice and 10.67 ms on full-mantissa binary64 inputs. The fourth-sweep kernel with the overflow repair took 131.9 µs on full-mantissa inputs. Indexed replay reduced the full-mantissa time to 300.3 µs. Its unconditional index storage also costs time on the original lattice. The ordinary additive path remains an experiment. [Heatmaps across four input families](results/gb300-2026-12-03/fp64-input-families.png)
+A separate GB300 experiment changed the distribution of input values while retaining one million rows, the same labels, and the same key and column counts. At 10,000 keys and four columns with uniform labels, the fifth-sweep additive kernel took 31.4 µs on the fixed lattice and 10.67 ms on full-mantissa binary64 inputs. The fourth-sweep kernel with the overflow repair took 131.9 µs on full-mantissa inputs. Indexed replay reduced the full-mantissa time to 300.3 µs. Its unconditional index storage also costs time on the original lattice. A clustered three-limb accumulator reduced the full-mantissa time to 47.3 µs on uniform labels and 198.8 µs on Zipf labels. With exponents spread from −1000 to 1000, its uniform time increased to 888.6 µs. The ordinary additive path remains an experiment. [Heatmaps across four input families](results/gb300-2026-12-03/fp64-input-families.png)
 
 Every measured fork variant matched the independently rounded full-array oracle on every one of its 32 shapes. The oracle checks all output bits. The timings distinguish performance changes between arithmetic paths that produce the same values. [Medians and numerical checks](results/gb300-2026-12-03/fp64-input-families.csv) · [Raw native timings, source and independent oracle](results/gb300-2026-12-03/fp64-input-families.zip)
 
@@ -122,7 +146,7 @@ The shared row-list implementation in commit `cb296de5` met the limit in 18 of 2
 
 Nsight Systems counted 672 short row-list reductions in the 1,000-cluster, 768-feature fit. Their combined GPU time was 43.64 ms, or 25.2% of kernel time. The fused nearest-neighbor kernel accounted for 48.1%. Nsight Compute measured one row-list launch at 69.86 µs, 56 registers per thread, 15.8% achieved warp occupancy and 1.42 TB/s of DRAM traffic. The unprofiled fit and reduction timings determine performance-gate status. [Nsight Systems kernel and API summaries](results/gb300-2026-12-03/nsys.csv) · [Nsight Compute counters and units](results/gb300-2026-12-03/ncu.csv)
 
-The ablation archive contains unprofiled samples and exact source patches for 141 measured kernel variants. Each patch was reapplied to the recorded base commit and its SHA-256 checked against the compiled header. It includes the full 512-case small-key sweep. Across 312 variant, run and shape combinations tested on both devices, independent RTX 1000 Ada fingerprints matched the GB300 warm-up and final output. [Ablation data and source patches](results/gb300-2026-12-03/ablations.zip) · [Paired cross-device fingerprints](results/gb300-2026-12-03/ablation-cross-device.csv)
+The ablation archive contains unprofiled samples and exact source patches for 169 measured kernel variants. Each patch was reapplied to the recorded base commit and its SHA-256 checked against the compiled header. It includes the full 512-case small-key sweep. Across 504 variant, run and shape combinations tested on both devices, independent RTX 1000 Ada fingerprints matched the GB300 warm-up and final output. [Ablation data and source patches](results/gb300-2026-12-03/ablations.zip) · [Paired cross-device fingerprints](results/gb300-2026-12-03/ablation-cross-device.csv)
 
 ## Second full sweep, December 3
 
