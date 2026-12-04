@@ -19,6 +19,18 @@ The largest slowdown in this sweep was the unweighted Zipf FP64 reduction at 32 
 
 The source changes internal linkage on five implementation kernels in four headers. Two CUDA translation units including the public API previously failed to device-link with five duplicate definitions. The corrected executable linked on GB300 and Ada and reproduced every output twice for three public calls. All 752 reduction fingerprints in this sweep matched the preceding combined sweep. [CUDA device-link diagnostics, source and output checks](results/gb300-2026-12-03/round14-rdc-two-translation-units.zip)
 
+### Heatmaps after four paired reruns
+
+We repeated all 24 shapes initially above 1.06× upstream, rotating the upstream and fork processes across four rounds. The fresh pooled time ratio for the cuML outlier above was 0.960×. The figures use those fresh medians for all 24 selected shapes. The other 753 cells keep their original measurements.
+
+| Grid | Within 10% | Worst time / upstream | GB300 and historical review |
+|---|---:|---:|---|
+| [cuML](results/gb300-2026-12-03/round14-rdc-recheck-cuml.png) | 512/512 | 1.058× | [Ada, GB10 and GB300](results/gb300-2026-12-03/round14-rdc-recheck-cuml-history.png) |
+| [cuVS](results/gb300-2026-12-03/round14-rdc-recheck-cuvs.png) | 219/240 | 4.736× | [Ada, GB10 and GB300](results/gb300-2026-12-03/round14-rdc-recheck-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round14-rdc-recheck-training.png) | 25/25 | 1.059× | [B100, H100 and GB300](results/gb300-2026-12-03/round14-rdc-recheck-training.png) |
+
+The largest reproducible regression is the weighted uniform FP32 case at 10,000 keys and 16 columns. Its paired medians were 129.12 µs on the fork and 27.26 µs upstream. The corresponding four-column medians were 37.57 and 19.07 µs. [All 777 medians and sample counts](results/gb300-2026-12-03/round14-rdc-recheck-all-medians.csv) · [Per-round comparisons](results/gb300-2026-12-03/round14-rdc-recheck-medians.csv) · [Raw recheck timings](results/gb300-2026-12-03/round14-rdc-recheck-samples.csv.gz)
+
 ## Combined 16-column FP32 and sorted-label changes
 
 **754/777 cases met the 10% upstream limit.** This build combines the sampled FP32 dispatch at 768 to 1,536 keys and 16 columns with the sorted-label correction. All timings use the original RAFT API. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round14-medians.csv) · [All timings](results/gb300-2026-12-03/round14-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round14-build.zip)
@@ -83,6 +95,8 @@ On four adversarial 64-column inputs, GB300 and Ada produced identical bytes on 
 Two experimental 64-column folds correctly rounded every adversarial output on both GPUs, including the cancellation, midpoint and nonfinite cases above. They also passed the 65,538-row split-key and graph-replay checks. Their arithmetic and replay cost exceeded the performance budget. At 10,000 uniform keys the weighted medians were 570.8 µs using directed FP64 intervals and 707.7 µs using a maximum-magnitude error bound. The paired controls were 217.2 µs for the preceding fork and 74.4 µs upstream. Narrowing just the radix keys to 16 bits preserved the earlier arithmetic and took 204.9 µs in a separate run. [Native timings, both GPU fixtures and exact source](results/gb300-2026-12-03/csr64-rounding-certificates.zip)
 
 ### Targeted FP32 and FP64 experiments
+
+Sixteen additional GB300 pilots tested 26 compiled arms in 18,720 measurements. For uniform weighted FP32 at 10,000 keys and four columns, an exact two-plane implementation accumulated positive and negative magnitudes separately. Its fastest layout took 34.19 µs versus 36.61 µs for the prior fork and 19.07 µs upstream. On a separate run, a RAFT-owned scratch slot tied to one stream brought the previous four-column implementation to 29.31 µs. The one-column version reached 19.07 µs. For weighted FP64 at the same key count the slot took 30.32 µs at one column and 40.58 µs at four columns, against 23.20 and 23.17 µs upstream. The archive includes the previous fork, upstream controls and the full header for each experimental arm. [Timing samples, medians, kernels and executable hashes](results/gb300-2026-12-03/round14-followup-pilots.zip)
 
 Twenty-seven GB300 pilot runs collected 29,120 timings from 47 compiled arms, including the controls. They compare different accumulator widths, per-key grouping and scratch layouts on subsets of the cuVS grid. Each row in the medians table identifies the upstream median from the same run and whether an independent rounded-product reference was available. [Per-case medians, raw timings, complete source headers and build hashes](results/gb300-2026-12-03/round14-reduction-pilots.zip)
 

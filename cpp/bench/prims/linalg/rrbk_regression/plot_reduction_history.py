@@ -24,7 +24,11 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--grid", choices=("cuml", "cuvs"), required=True)
     parser.add_argument("--candidate", required=True)
+    parser.add_argument("--recheck-rounds", type=int, default=1,
+                        help="number of complete timing rounds for rechecked cells")
     args = parser.parse_args()
+    if args.recheck_rounds < 1:
+        parser.error("--recheck-rounds must be positive")
 
     def cell(row):
         return (
@@ -47,8 +51,9 @@ def main():
                 )
     ratios = defaultdict(dict)
     for shape, variants in timings.items():
-        if set(variants) != {"base", args.candidate} or any(
-            len(v) != 20 for v in variants.values()
+        counts = {len(samples) for samples in variants.values()}
+        if set(variants) != {"base", args.candidate} or counts not in (
+            {20}, {20 * args.recheck_rounds}
         ):
             raise ValueError(f"Incomplete timing samples at {shape}")
         ratios["GB300"][shape] = median(variants[args.candidate]) / median(
