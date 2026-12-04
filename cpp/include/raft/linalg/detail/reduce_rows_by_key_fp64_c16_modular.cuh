@@ -105,8 +105,10 @@ __device__ __forceinline__ digit_t nearest(digit_t magnitude, int shift)
   if (shift > 53) { return 0; }
   const auto retained = magnitude >> shift;
   const auto halfway = digit_t{1} << (shift - 1);
-  const auto remainder = magnitude & ((halfway << 1) - 1);
-  return retained + (remainder > halfway || (remainder == halfway && (retained & 1) != 0));
+  // Even retained values cross the boundary just above halfway; odd
+  // retained values cross at halfway. With at most 53 input bits, the
+  // biased numerator fits in 54 bits throughout the admitted shifts.
+  return (magnitude + (halfway - 1) + (retained & 1)) >> shift;
 }
 
 template <int F>
@@ -164,8 +166,9 @@ RAFT_KERNEL scatter(const double* matrix, int64_t stride, KeyIt keys, const Weig
     long long fine = 0;
     if (shift > 3) {
       const auto represented = q == 0 ? digit_t{0} : q << shift;
-      const bool below = represented > mantissa;
-      const auto remainder = below ? represented - mantissa : mantissa - represented;
+      const auto delta     = static_cast<long long>(mantissa) - static_cast<long long>(represented);
+      const bool below     = delta < 0;
+      const auto remainder = static_cast<digit_t>(below ? -delta : delta);
       // The scaled relative bound is precisely mantissa / 2^50.
       // All residual differences in this comparison are integers.
       const auto tolerance = mantissa >> 50;

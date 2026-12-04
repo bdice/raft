@@ -9,6 +9,7 @@
 #include "reduce_rows_by_key_certified.cuh"
 #include "reduce_rows_by_key_fixed_residual.cuh"
 #include "reduce_rows_by_key_fp32_four.cuh"
+#include "reduce_rows_by_key_fp32_hot_directory.cuh"
 #include "reduce_rows_by_key_fp64_c16_modular.cuh"
 #include "reduce_rows_by_key_fp64_three_limb.cuh"
 #include "reduce_rows_by_key_scratch.cuh"
@@ -107,12 +108,14 @@ DI SumsT rrbk_weight(const WeightT* d_weights, IdxT row)
 // Dense partials contain zero for both unobserved keys and keys that cancel. Track
 // presence separately when accumulating so only observed keys modify the caller's output.
 template <typename KeyIt, typename Index>
-RAFT_KERNEL rrbk_mark_present_kernel(KeyIt keys, Index rows, unsigned* present)
+RAFT_KERNEL rrbk_mark_present_kernel(KeyIt keys, Index rows, Index nkeys, unsigned* present)
 {
   const Index step = static_cast<Index>(gridDim.x) * blockDim.x;
   for (Index row = static_cast<Index>(blockIdx.x) * blockDim.x + threadIdx.x; row < rows;
        row += step) {
-    const auto key = static_cast<uint32_t>(keys[row]);
+    const auto label = static_cast<uint64_t>(keys[row]);
+    if (label >= static_cast<uint64_t>(nkeys)) { continue; }
+    const auto key     = static_cast<uint32_t>(label);
     const unsigned bit = 1u << (key & 31);
     cuda::atomic_ref<unsigned, cuda::thread_scope_device> occupied(present[key >> 5]);
     if ((occupied.load(cuda::memory_order_relaxed) & bit) == 0) {
@@ -133,8 +136,14 @@ auto rrbk_key_presence(KeyIt keys, Index rows, Index nkeys, cudaStream_t stream,
   }
   constexpr int kThreads = 256;
   const auto blocks = std::min<Index>(ceildiv(rows, Index{kThreads}), 128);
-  raft::launch_kernel({stream, 0, dry_run}, dim3(static_cast<unsigned>(blocks)), dim3(kThreads),
-                      rrbk_mark_present_kernel<KeyIt, Index>, keys, rows, present.data());
+  raft::launch_kernel({stream, 0, dry_run},
+                      dim3(static_cast<unsigned>(blocks)),
+                      dim3(kThreads),
+                      rrbk_mark_present_kernel<KeyIt, Index>,
+                      keys,
+                      rows,
+                      nkeys,
+                      present.data());
   return present;
 }
 
@@ -853,6 +862,174 @@ void rrbk_c128_checked_access(const float* matrix,
                       rrbk_key_panel_replay<128, true, KeyIt>, matrix, keys, weights, rows, sums);
 }
 
+constexpr int kC256TileRows = 512;
+
+// A bit per row holds the membership of each key in the tile. Each warp then
+// reads contiguous column vectors for its key, visiting rows in increasing order.
+template <class KeyIt>
+RAFT_KERNEL __launch_bounds__(256) rrbk_c256_tile_masks(
+  const float* matrix, KeyIt labels, const float* weights, int rows, int keys, float* partials)
+{
+  constexpr int words = kC256TileRows / 32;
+  constexpr int warps = 8;
+  __shared__ unsigned masks[12][words];
+  const int lane  = threadIdx.x % 32;
+  const int warp  = threadIdx.x / 32;
+  const int start = blockIdx.x * kC256TileRows;
+  for (int word = warp; word < words; word += warps) {
+    const int row    = start + word * 32 + lane;
+    const auto label = row < rows ? static_cast<uint64_t>(labels[row]) : UINT64_MAX;
+    for (int key = 0; key < keys; ++key) {
+      const auto members = __ballot_sync(0xffffffffu, label == static_cast<unsigned>(key));
+      if (lane == 0) { masks[key][word] = members; }
+    }
+  }
+  __syncthreads();
+  for (int key = warp; key < keys; key += warps) {
+    float summed[2][4]{};
+    for (int word = 0; word < words; ++word) {
+      unsigned remaining = masks[key][word];
+      while (remaining != 0) {
+        const int row = start + word * 32 + __ffs(remaining) - 1;
+        remaining &= remaining - 1;
+        const float weight = weights[row];
+        const auto* src    = reinterpret_cast<const float4*>(matrix + row * 256) + lane;
+#pragma unroll
+        for (int half = 0; half < 2; ++half) {
+          const auto v          = src[half * 32];
+          const float values[4] = {v.x, v.y, v.z, v.w};
+#pragma unroll
+          for (int j = 0; j < 4; ++j) {
+            summed[half][j] = __fmaf_rn(values[j], weight, summed[half][j]);
+          }
+        }
+      }
+    }
+    auto* out = partials + (blockIdx.x * keys + key) * 256 + 4 * lane;
+#pragma unroll
+    for (int half = 0; half < 2; ++half) {
+#pragma unroll
+      for (int j = 0; j < 4; ++j) {
+        out[128 * half + j] = summed[half][j];
+      }
+    }
+  }
+}
+
+template <int Split>
+RAFT_KERNEL rrbk_c256_tile_finish(const float* partials, int count, int cells, float* sums)
+{
+  __shared__ double parts[Split][32];
+  const int column = blockIdx.x * 32 + threadIdx.x;
+  double value     = 0.0;
+  for (int tile = threadIdx.y; tile < count; tile += Split) {
+    value = __dadd_rn(value, static_cast<double>(partials[tile * cells + column]));
+  }
+  parts[threadIdx.y][threadIdx.x] = value;
+  __syncthreads();
+  if (threadIdx.y == 0) {
+    double total = 0.0;
+#pragma unroll
+    for (int j = 0; j < Split; ++j) {
+      total = __dadd_rn(total, parts[j][threadIdx.x]);
+    }
+    sums[column] = __double2float_rn(total);
+  }
+}
+
+// Reproduce the tile boundaries and the eight accumulator chains of the
+// ordinary fold when the active memory resource cannot hold the partials.
+template <class KeyIt>
+RAFT_KERNEL rrbk_c256_direct_fold(
+  const float* matrix, KeyIt labels, const float* weights, int rows, float* sums)
+{
+  const int key    = blockIdx.y;
+  const int column = blockIdx.x * 32 + threadIdx.x;
+  double chain     = 0.0;
+  for (int begin = threadIdx.y * kC256TileRows; begin < rows; begin += 8 * kC256TileRows) {
+    float tile_sum = 0.0f;
+    const int end  = min(begin + kC256TileRows, rows);
+    for (int row = begin; row < end; ++row) {
+      if (static_cast<uint64_t>(labels[row]) == static_cast<unsigned>(key)) {
+        tile_sum = __fmaf_rn(matrix[row * 256 + column], weights[row], tile_sum);
+      }
+    }
+    chain = __dadd_rn(chain, static_cast<double>(tile_sum));
+  }
+  __shared__ double parts[8][32];
+  parts[threadIdx.y][threadIdx.x] = chain;
+  __syncthreads();
+  if (threadIdx.y == 0) {
+    double total = 0.0;
+#pragma unroll
+    for (int i = 0; i < 8; ++i) {
+      total = __dadd_rn(total, parts[i][threadIdx.x]);
+    }
+    sums[key * 256 + column] = __double2float_rn(total);
+  }
+}
+
+template <typename KeyIt>
+bool rrbk_c256_reduce_masks(const float* matrix,
+                            KeyIt labels,
+                            const float* weights,
+                            int rows,
+                            int key_count,
+                            float* sums,
+                            cudaStream_t stream,
+                            bool dry_run)
+{
+  const int tiles    = ceildiv(rows, kC256TileRows);
+  const int cells    = key_count * 256;
+  const size_t bytes = static_cast<size_t>(tiles) * cells * sizeof(float);
+  if (bytes > (size_t{32} << 20)) { return false; }
+  std::optional<rrbk_scratch_buffer> storage;
+  try {
+    storage.emplace(bytes, stream, true);
+  } catch (rmm::bad_alloc const&) {
+    raft::launch_kernel({stream, 0, dry_run},
+                        dim3(8, key_count),
+                        dim3(32, 8),
+                        rrbk_c256_direct_fold<KeyIt>,
+                        matrix,
+                        labels,
+                        weights,
+                        rows,
+                        sums);
+  }
+  if (storage.has_value()) {
+    auto* partials = static_cast<float*>(storage->data());
+    raft::launch_kernel({stream, 0, dry_run},
+                        dim3(tiles),
+                        dim3(256),
+                        rrbk_c256_tile_masks<KeyIt>,
+                        matrix,
+                        labels,
+                        weights,
+                        rows,
+                        key_count,
+                        partials);
+    raft::launch_kernel({stream, 0, dry_run},
+                        dim3(cells / 32),
+                        dim3(32, 8),
+                        rrbk_c256_tile_finish<8>,
+                        static_cast<const float*>(partials),
+                        tiles,
+                        cells,
+                        sums);
+  }
+  raft::launch_kernel({stream, 0, dry_run},
+                      dim3(key_count),
+                      dim3(256),
+                      rrbk_key_panel_replay<256, true, KeyIt>,
+                      matrix,
+                      labels,
+                      weights,
+                      rows,
+                      sums);
+  return true;
+}
+
 template <typename DataIt, typename KeyIt, typename Weight, typename Sum>
 bool rrbk_try_key_panel(DataIt matrix,
                         int64_t stride,
@@ -874,6 +1051,11 @@ bool rrbk_try_key_panel(DataIt matrix,
     }
     const int count = static_cast<int>(key_count);
     const int nrows = static_cast<int>(rows);
+    if (columns == 256 && 8 <= key_count && key_count <= 12 && weights != nullptr) {
+      if (rrbk_c256_reduce_masks(matrix, keys, weights, nrows, count, sums, stream, dry_run)) {
+        return true;
+      }
+    }
     if (columns == 100 && key_count == 128) {
       using shape = rrbk_key_panel_shape<100, 32, 4, 128>;
       if (weights != nullptr) {
@@ -1127,6 +1309,7 @@ RAFT_KERNEL __launch_bounds__(kBinsBlock) rrbk_bins_add_kernel(DataIteratorT d_A
                                                                const WeightT* d_weights,
                                                                KeysIteratorT d_keys,
                                                                IdxT nrows,
+                                                               IdxT nkeys,
                                                                IdxT ncols,
                                                                int lc_log2,
                                                                IdxT key_stride,
@@ -1141,7 +1324,9 @@ RAFT_KERNEL __launch_bounds__(kBinsBlock) rrbk_bins_add_kernel(DataIteratorT d_A
     static_cast<IdxT>(blockIdx.x) * (blockDim.x >> lc_log2) + (threadIdx.x >> lc_log2);
   const int c0 = threadIdx.x & (lc - 1);
   for (IdxT i = g0; i < nrows; i += groups) {
-    const IdxT key           = static_cast<IdxT>(d_keys[i]);
+    const auto label = static_cast<uint64_t>(d_keys[i]);
+    if (label >= static_cast<uint64_t>(nkeys)) { continue; }
+    const IdxT key           = static_cast<IdxT>(label);
     const float w            = rrbk_weight<float>(d_weights, i);
     unsigned long long* base = acc + key * key_stride;
     for (IdxT c = c0; c < ncols; c += lc) {
@@ -1159,6 +1344,7 @@ RAFT_KERNEL __launch_bounds__(kBinsBlock) rrbk_bins_add_four_kernel(const float*
                                                                     KeysIteratorT keys,
                                                                     const WeightT* weights,
                                                                     IdxT nrows,
+                                                                    IdxT nkeys,
                                                                     IdxT key_stride,
                                                                     IdxT bin_stride,
                                                                     rrbk_bins_plan pl,
@@ -1167,7 +1353,9 @@ RAFT_KERNEL __launch_bounds__(kBinsBlock) rrbk_bins_add_four_kernel(const float*
 {
   const IdxT step = static_cast<IdxT>(gridDim.x) * blockDim.x;
   for (IdxT i = static_cast<IdxT>(blockIdx.x) * blockDim.x + threadIdx.x; i < nrows; i += step) {
-    const IdxT key       = static_cast<IdxT>(keys[i]);
+    const auto label = static_cast<uint64_t>(keys[i]);
+    if (label >= static_cast<uint64_t>(nkeys)) { continue; }
+    const IdxT key       = static_cast<IdxT>(label);
     const auto row       = *reinterpret_cast<const float4*>(input + i * lda);
     const float values[] = {row.x, row.y, row.z, row.w};
     const float weight   = rrbk_weight<float>(weights, i);
@@ -1279,6 +1467,7 @@ void rrbk_bins(DataIteratorT d_A,
                           d_keys,
                           d_weights,
                           nrows,
+                          nkeys,
                           key_stride,
                           bin_stride,
                           pl,
@@ -1298,6 +1487,7 @@ void rrbk_bins(DataIteratorT d_A,
                         d_weights,
                         d_keys,
                         nrows,
+                        nkeys,
                         ncols,
                         lc_log2,
                         key_stride,
@@ -1323,61 +1513,7 @@ void rrbk_bins(DataIteratorT d_A,
                       d_sums, present.data());
 }
 
-// Common-exponent products share one integer counter per output and replica.
-// Outliers enter a bounded list. An exhausted list selects exact binning for that output.
-constexpr unsigned kCompactOverflow = 0x80000000u;
-constexpr unsigned kCompactIndexMask = 0xffffu;
-constexpr unsigned kCompactMaxColdPerOutput = 64u;
 constexpr int kCompactBandsize = 64;
-
-struct rrbk_compact_node {
-  unsigned bits;
-  unsigned next;
-};
-
-DI unsigned rrbk_compact_alloc(unsigned* total)
-{
-  const unsigned lanes = __activemask();
-  const int leader = __ffs(lanes) - 1;
-  const int lane = threadIdx.x & 31;
-  unsigned base = 0;
-  if (lane == leader) { base = atomicAdd(total, __popc(lanes)); }
-  base = __shfl_sync(lanes, base, leader);
-  return base + __popc(lanes & ((1u << lane) - 1u)) + 1u;
-}
-
-DI void rrbk_compact_push(unsigned bits,
-                          unsigned* packed_head,
-                          unsigned* total,
-                          rrbk_compact_node* nodes,
-                          unsigned capacity)
-{
-  cuda::atomic_ref<unsigned, cuda::thread_scope_device> head(*packed_head);
-  auto previous = head.load(cuda::memory_order_relaxed);
-  if (previous & kCompactOverflow) { return; }
-  if ((previous >> 16) >= kCompactMaxColdPerOutput) {
-    head.fetch_or(kCompactOverflow, cuda::memory_order_relaxed);
-    return;
-  }
-  const unsigned slot = rrbk_compact_alloc(total);
-  if (slot > capacity) {
-    head.fetch_or(kCompactOverflow, cuda::memory_order_relaxed);
-    return;
-  }
-  for (;;) {
-    if (previous & kCompactOverflow) { return; }
-    const unsigned size = previous >> 16;
-    if (size >= kCompactMaxColdPerOutput) {
-      head.fetch_or(kCompactOverflow, cuda::memory_order_relaxed);
-      return;
-    }
-    nodes[slot - 1] = {bits, previous & kCompactIndexMask};
-    const unsigned next = ((size + 1u) << 16) | slot;
-    // Only the later finish kernel reads node contents. Concurrent appenders
-    // inspect the previous index alone and never dereference another node.
-    if (head.compare_exchange_weak(previous, next, cuda::memory_order_relaxed)) { return; }
-  }
-}
 
 DI void rrbk_compact_mark_seen(unsigned* seen, unsigned key)
 {
@@ -1431,26 +1567,6 @@ RAFT_KERNEL rrbk_compact_add_kernel(DataIt data,
   }
 }
 
-// Add a magnitude in units of 2^(bit - off - 149) to the raw exponent bins.
-// At most one digit per limb is added. A nonzero hot aggregate replaces at
-// least one input product, so it cannot increase the bound on limb traffic.
-DI void rrbk_compact_put(unsigned long long* raw,
-                         unsigned long long magnitude,
-                         int bit,
-                         bool negative,
-                         rrbk_bins_plan plan)
-{
-  int limb = bit / plan.bw;
-  int shift = bit % plan.bw;
-  while (magnitude != 0) {
-    const int count = plan.bw - shift;
-    const auto digit = (magnitude & ((1ull << count) - 1ull)) << shift;
-    raw[limb++] += negative ? 0ull - digit : digit;
-    magnitude >>= count;
-    shift = 0;
-  }
-}
-
 template <int Cols>
 RAFT_KERNEL rrbk_compact_finish_kernel(const unsigned long long* hot,
                                        const unsigned* heads,
@@ -1470,95 +1586,7 @@ RAFT_KERNEL rrbk_compact_finish_kernel(const unsigned long long* hot,
   for (unsigned r = 0; r < replicas; ++r) {
     total += hot[r * outputs + i];
   }
-  const auto value = static_cast<long long>(total);
-  unsigned next = heads[i] & kCompactIndexMask;
-  const float previous = sums[i];
-  if (next == 0) {
-    // For the selected exponent band both the unit and the product are normal
-    // (or zero). This power of two cannot introduce a second rounding.
-    const float scale = __uint_as_float(static_cast<unsigned>(low_exponent - 23) << 23);
-    if (isfinite(previous)) { sums[i] = previous + __ll2float_rn(value) * scale; }
-    return;
-  }
-  unsigned long long raw[16]{};
-  rrbk_compact_put(raw, value < 0 ? 0ull - total : total,
-                    low_exponent - 1 + plan.off, value < 0, plan);
-  unsigned flags = 0;
-  do {
-    const auto node = cold[next - 1];
-    const unsigned exponent = (node.bits >> 23) & 0xffu;
-    if (exponent == 0xffu) {
-      flags |= rrbk_nonfinite_flags(node.bits);
-    } else {
-      const unsigned mantissa = (node.bits & 0x7fffffu) | (exponent == 0 ? 0u : 0x800000u);
-      const int bit = static_cast<int>(exponent == 0 ? 1u : exponent) - 1 + plan.off;
-      rrbk_compact_put(raw, mantissa, bit, (node.bits >> 31) != 0, plan);
-    }
-    next = node.next;
-  } while (next != 0);
-  sums[i] = rrbk_compact_finish_raw(raw, flags, previous, plan);
-}
-
-// Overflowed lists are discarded in their entirety. One fixed CTA examines
-// each 64-key band. It recomputes only outputs marked overflowed from all rows
-// using two exact shared-memory replicas, and never needs a global rescan
-// per individual key or an input-sized temporary allocation.
-template <int Cols, typename DataIt, typename KeyIt, typename Weight, typename I>
-RAFT_KERNEL rrbk_compact_overflow_kernel(DataIt data,
-                                         I stride,
-                                         KeyIt keys,
-                                         const Weight* weights,
-                                         I rows,
-                                         unsigned key_count,
-                                         const unsigned* heads,
-                                         rrbk_bins_plan plan,
-                                         float* sums)
-{
-  constexpr unsigned locals = Cols * kCompactBandsize;
-  const unsigned key_begin = blockIdx.x * kCompactBandsize;
-  const unsigned output_begin = key_begin * Cols;
-  const unsigned limit = min(locals, (key_count - key_begin) * Cols);
-  const unsigned t = threadIdx.x;
-  __shared__ unsigned flags[locals];
-  const bool overflow = t < limit && (heads[output_begin + t] & kCompactOverflow) != 0;
-  if (t < locals) { flags[t] = overflow; }
-  if (__syncthreads_or(overflow) == 0) { return; }
-
-  extern __shared__ __align__(16) unsigned char rrbk_compact_overflow_storage[];
-  auto* bins = reinterpret_cast<unsigned long long*>(rrbk_compact_overflow_storage);
-  const unsigned plane = locals * plan.nbins;
-  for (unsigned i = t; i < 2 * plane; i += blockDim.x) {
-    bins[i] = 0;
-  }
-  __syncthreads();
-  auto* private_bins = bins + ((t / 32u) & 1u) * plane;
-  for (unsigned index = t; index < rows * Cols; index += blockDim.x) {
-    const I row = index / Cols;
-    const auto offset = static_cast<uint64_t>(keys[row]) - key_begin;
-    if (offset >= limit / Cols) { continue; }
-    const auto key = static_cast<unsigned>(offset);
-    const unsigned col = index % Cols;
-    const unsigned output = key * Cols + col;
-    if (!flags[output]) { continue; }
-    const float x = __fmul_rn(static_cast<float>(data[row * stride + col]),
-                              rrbk_weight<float>(weights, row));
-    rrbk_add_bin(x, private_bins + output, locals, static_cast<unsigned*>(nullptr),
-                 output, plan);
-  }
-  __syncthreads();
-  if (!overflow) { return; }
-  unsigned long long raw[16];
-  for (int i = 0; i < plan.nbins - 1; ++i) {
-    const unsigned ix = i * locals + t;
-    raw[i] = bins[ix] + bins[plane + ix];
-  }
-  const unsigned last = (plan.nbins - 1) * locals + t;
-  const auto first = bins[last];
-  const auto second = bins[plane + last];
-  raw[plan.nbins - 1] = static_cast<unsigned long long>(
-    (static_cast<long long>(first) >> 3) + (static_cast<long long>(second) >> 3));
-  const unsigned out = output_begin + t;
-  sums[out] = rrbk_compact_finish_raw(raw, (first | second) & 7u, sums[out], plan);
+  rrbk_compact_finish_cell(i, total, heads[i], cold, low_exponent, plan, sums);
 }
 
 struct rrbk_compact_scratch_plan {
@@ -3514,6 +3542,10 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
   if constexpr (std::is_same_v<SumsT, float>) {
     if constexpr (std::is_same_v<DataIteratorT, const float*> ||
                   std::is_same_v<DataIteratorT, float*>) {
+      if (rrbk_compact_hotdir::try_reduce(
+            d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run, reset_sums)) {
+        return;
+      }
       if (rrbk_fp_two_plane::try_reduce(
             d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run, reset_sums, workspace)) {
         return;
