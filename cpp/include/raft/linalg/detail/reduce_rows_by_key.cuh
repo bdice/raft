@@ -19,7 +19,6 @@
 #include <rmm/device_uvector.hpp>
 
 #include <cooperative_groups.h>
-#include <cuda/atomic>
 #include <cub/device/device_radix_sort.cuh>
 #include <cub/device/device_scan.cuh>
 
@@ -2478,6 +2477,293 @@ bool rrbk_try_short_grouped(DataIteratorT data,
   }
 }
 
+constexpr int kBitmapWarps = 4;
+constexpr int kBitmapBlock = kBitmapWarps * WarpSize;
+
+template <typename IdxT>
+bool rrbk_use_bitmap(IdxT rows, IdxT columns, IdxT keys)
+{
+  // Bound the per-CTA label bitmap and work on skewed inputs.
+  return rows >= 128 && rows <= 4096 && columns >= 128 && columns <= 4096 &&
+         keys >= 16 && keys <= 512 && keys * ceildiv<IdxT>(rows, WarpSize) <= 32768;
+}
+
+template <int VecLen,
+          typename DataIteratorT,
+          typename KeysIteratorT,
+          typename WeightT,
+          typename IdxT>
+RAFT_KERNEL rrbk_bitmap_reduce_kernel(DataIteratorT data,
+                                       IdxT leading_dimension,
+                                       KeysIteratorT labels,
+                                       const WeightT* weights,
+                                       IdxT rows,
+                                       IdxT columns,
+                                       IdxT words_per_key,
+                                       float* sums)
+{
+  // All four warps own the same columns and visit disjoint, interleaved words.
+  // Exactly one CTA owns each output column, including on entirely skewed keys.
+  __shared__ float partial[kBitmapWarps][VecLen][WarpSize];
+  __shared__ bool nonempty[kBitmapWarps];
+  const int warp = threadIdx.x / WarpSize;
+  const int lane = laneId();
+  const IdxT key = blockIdx.y;
+  const IdxT column = (static_cast<IdxT>(blockIdx.x) * WarpSize + lane) * VecLen;
+  const bool valid_column = column < columns;
+  float acc[2][VecLen]{};
+  bool any_match = false;
+
+  for (IdxT word = warp; word < words_per_key; word += kBitmapWarps) {
+    const IdxT row_base = word * WarpSize;
+    const IdxT label_row = row_base + lane;
+    const bool match = label_row < rows && static_cast<uint32_t>(labels[label_row]) == key;
+    uint32_t bits = __ballot_sync(0xffffffffu, match);
+    any_match |= bits != 0;
+    while (bits != 0) {
+#pragma unroll
+      for (int slot = 0; slot < 2; ++slot) {
+        if (bits == 0) { continue; }
+        const IdxT matched_row = row_base + __ffs(bits) - 1;
+        bits &= bits - 1;
+        if (valid_column) {
+          const float weight = rrbk_weight<float>(weights, matched_row);
+          float value[VecLen];
+          rrbk_load<VecLen>(data, leading_dimension * matched_row + column, true, value);
+#pragma unroll
+          for (int i = 0; i < VecLen; ++i) {
+            acc[slot][i] = rrbk_fma(value[i], weight, acc[slot][i]);
+          }
+        }
+      }
+    }
+  }
+
+#pragma unroll
+  for (int i = 0; i < VecLen; ++i) {
+    partial[warp][i][lane] = acc[0][i] + acc[1][i];
+  }
+  if (lane == 0) { nonempty[warp] = any_match; }
+  __syncthreads();
+  // Empty keys must leave an existing output untouched, including signed zero.
+  if (warp != 0 || !valid_column || !(nonempty[0] || nonempty[1] || nonempty[2] || nonempty[3])) {
+    return;
+  }
+#pragma unroll
+  for (int i = 0; i < VecLen; ++i) {
+    const float left = partial[0][i][lane] + partial[1][i][lane];
+    const float right = partial[2][i][lane] + partial[3][i][lane];
+    sums[key * columns + column + i] += left + right;
+  }
+}
+
+template <typename DataIteratorT, typename KeysIteratorT, typename WeightT, typename IdxT>
+void rrbk_bitmap(DataIteratorT data,
+                 IdxT leading_dimension,
+                 KeysIteratorT labels,
+                 const WeightT* weights,
+                 IdxT rows,
+                 IdxT columns,
+                 IdxT keys,
+                 float* sums,
+                 cudaStream_t stream,
+                 bool dry_run)
+{
+  const IdxT words_per_key = ceildiv<IdxT>(rows, WarpSize);
+  auto launch = [&](auto width) {
+    constexpr int vector_width = decltype(width)::value;
+    raft::launch_kernel({stream, 0, dry_run},
+                        dim3(static_cast<uint32_t>(ceildiv<IdxT>(columns, vector_width * WarpSize)),
+                             static_cast<uint32_t>(keys)),
+                        dim3(kBitmapBlock),
+                        rrbk_bitmap_reduce_kernel<vector_width, DataIteratorT, KeysIteratorT, WeightT, IdxT>,
+                        data,
+                        leading_dimension,
+                        labels,
+                        weights,
+                        rows,
+                        columns,
+                        words_per_key,
+                        sums);
+  };
+  constexpr bool pointer_data = std::is_same_v<DataIteratorT, const float*> ||
+                                std::is_same_v<DataIteratorT, float*>;
+  if constexpr (pointer_data) {
+    if (columns % 4 == 0 && leading_dimension % 4 == 0 && raft::is_aligned(data, 16)) {
+      launch(std::integral_constant<int, 4>{});
+      return;
+    }
+  }
+  launch(std::integral_constant<int, 1>{});
+}
+
+constexpr int kShortLowWarps = 4;
+constexpr int kShortLowThreads = kShortLowWarps * WarpSize;
+constexpr int kShortLowVector = 4;
+
+template <int ColumnLanes, bool Vectorized, typename DataIteratorT, typename KeysIteratorT>
+RAFT_KERNEL __launch_bounds__(kShortLowThreads, 2)
+  rrbk_short_low_kernel(DataIteratorT data,
+                        int64_t ld,
+                        KeysIteratorT labels,
+                        int rows,
+                        int columns,
+                        int keys,
+                        int stripe_rows,
+                        float* sums,
+                        bool reset)
+{
+  constexpr auto kMask = 0xffffffffu;
+  constexpr int kRowGroups = WarpSize / (2 * ColumnLanes);
+  constexpr int kTileColumns = ColumnLanes * kShortLowVector;
+  extern __shared__ __align__(16) unsigned char rrbk_short_low_storage[];
+  __shared__ float partial[kShortLowWarps][2][kShortLowVector][ColumnLanes];
+  __shared__ unsigned present[kShortLowWarps];
+
+  const int warp = threadIdx.x / WarpSize;
+  const int lane = laneId();
+  const int first_key = blockIdx.y * 2;
+  const int first_row = warp * stripe_rows;
+  const auto earlier_lanes = (1u << lane) - 1u;
+  auto* list = reinterpret_cast<uint16_t*>(rrbk_short_low_storage) + first_row;
+  int left = 0;
+  int right = 0;
+
+  // Each warp writes one stable list from each end of its stripe. A row can match at
+  // most one key, which keeps both lists within the stripe for every key distribution.
+  for (int base = first_row; base < first_row + stripe_rows && base < rows; base += WarpSize) {
+    const int row = base + lane;
+    const auto label = row < rows ? static_cast<unsigned>(labels[row]) : ~0u;
+    const auto local_key = label - static_cast<unsigned>(first_key);
+    const unsigned left_mask = __ballot_sync(kMask, local_key == 0);
+    const unsigned right_mask = __ballot_sync(kMask, local_key == 1 && first_key + 1 < keys);
+    if (local_key == 0) {
+      list[left + __popc(left_mask & earlier_lanes)] = static_cast<uint16_t>(row);
+    }
+    if (local_key == 1 && first_key + 1 < keys) {
+      const int index = right + __popc(right_mask & earlier_lanes);
+      list[stripe_rows - 1 - index] = static_cast<uint16_t>(row);
+    }
+    left += __popc(left_mask);
+    right += __popc(right_mask);
+  }
+  __syncwarp(kMask);
+
+  const int column_lane = lane % ColumnLanes;
+  const int group = lane / ColumnLanes;
+  const int key_slot = group % 2;
+  const int row_group = group / 2;
+  const int column = blockIdx.x * kTileColumns + column_lane * kShortLowVector;
+  const int count = key_slot == 0 ? left : right;
+  float acc[2][kShortLowVector]{};
+  for (int position = row_group; position < count; position += 2 * kRowGroups) {
+    float values[2][kShortLowVector];
+    const bool two = position + kRowGroups < count;
+#pragma unroll
+    for (int u = 0; u < 2; ++u) {
+      if (u != 0 && !two) { continue; }
+      const auto rank = position + u * kRowGroups;
+      const int index = key_slot == 0 ? rank : stripe_rows - 1 - rank;
+      const auto at = static_cast<int64_t>(list[index]) * ld + column;
+      if constexpr (Vectorized) {
+        rrbk_load<kShortLowVector>(data, at, column < columns, values[u]);
+      } else {
+#pragma unroll
+        for (int c = 0; c < kShortLowVector; ++c) {
+          values[u][c] = column + c < columns ? static_cast<float>(data[at + c]) : 0.0f;
+        }
+      }
+    }
+#pragma unroll
+    for (int c = 0; c < kShortLowVector; ++c) {
+      acc[0][c] = __fadd_rn(acc[0][c], values[0][c]);
+      if (two) { acc[1][c] = __fadd_rn(acc[1][c], values[1][c]); }
+    }
+  }
+
+#pragma unroll
+  for (int c = 0; c < kShortLowVector; ++c) {
+    float value = __fadd_rn(acc[0][c], acc[1][c]);
+#pragma unroll
+    for (int step = WarpSize / 2; step >= 2 * ColumnLanes; step /= 2) {
+      value = __fadd_rn(value, __shfl_down_sync(kMask, value, step));
+    }
+    if (row_group == 0) { partial[warp][key_slot][c][column_lane] = value; }
+  }
+  if (lane == 0) { present[warp] = static_cast<unsigned>(left != 0) | ((right != 0) << 1); }
+  __syncthreads();
+
+  const int key = first_key + key_slot;
+  if (warp != 0 || row_group != 0 || key >= keys) { return; }
+  const unsigned warp_flags = present[0] | present[1] | present[2] | present[3];
+  if (!reset && (warp_flags & (1u << key_slot)) == 0) { return; }
+#pragma unroll
+  for (int c = 0; c < kShortLowVector; ++c) {
+    if (column + c >= columns) { continue; }
+    const float low = __fadd_rn(partial[0][key_slot][c][column_lane],
+                               partial[1][key_slot][c][column_lane]);
+    const float high = __fadd_rn(partial[2][key_slot][c][column_lane],
+                                partial[3][key_slot][c][column_lane]);
+    const int output = key * columns + column + c;
+    const float old = reset ? 0.0f : sums[output];
+    sums[output] = __fadd_rn(old, __fadd_rn(low, high));
+  }
+}
+
+template <typename DataIteratorT, typename KeysIteratorT, typename WeightT, typename SumsT>
+bool rrbk_try_short_low(DataIteratorT data,
+                       int64_t ld,
+                       KeysIteratorT labels,
+                       const WeightT* weights,
+                       int64_t rows,
+                       int64_t columns,
+                       int64_t keys,
+                       SumsT* sums,
+                       cudaStream_t stream,
+                       bool dry_run,
+                       bool reset)
+{
+  if constexpr (!std::is_same_v<SumsT, float>) {
+    return false;
+  } else {
+    if (weights != nullptr || rows < 512 || rows > 8192 || columns < 24 || columns > 128 ||
+        keys < 128 || keys > 640 || rows * keys > 4 * 1024 * 1024 || ld < columns ||
+        ld > (std::numeric_limits<int64_t>::max() - (columns - 1)) / (rows - 1)) {
+      return false;
+    }
+    const auto stripe_rows = static_cast<int>(ceildiv<int64_t>(rows, kShortLowThreads) * WarpSize);
+    const auto shared = static_cast<size_t>(stripe_rows) * kShortLowWarps * sizeof(uint16_t);
+    auto launch = [&]<int ColumnLanes, bool Vectorized>() {
+      constexpr int tile = ColumnLanes * kShortLowVector;
+      raft::launch_kernel({stream, shared, dry_run},
+                          dim3(static_cast<unsigned>(ceildiv<int64_t>(columns, tile)),
+                               static_cast<unsigned>(ceildiv<int64_t>(keys, 2))),
+                          dim3(kShortLowThreads),
+                          rrbk_short_low_kernel<ColumnLanes, Vectorized, DataIteratorT, KeysIteratorT>,
+                          data, ld, labels, static_cast<int>(rows), static_cast<int>(columns),
+                          static_cast<int>(keys), stripe_rows, sums, reset);
+    };
+    auto aligned_launch = [&]<bool Aligned>() {
+      if (columns <= 32) {
+        launch.template operator()<4, Aligned>();
+      } else if (columns <= 64) {
+        launch.template operator()<8, Aligned>();
+      } else {
+        launch.template operator()<16, Aligned>();
+      }
+    };
+    if constexpr (std::is_same_v<DataIteratorT, const float*> ||
+                  std::is_same_v<DataIteratorT, float*>) {
+      if (columns % kShortLowVector == 0 && ld % kShortLowVector == 0 && raft::is_aligned(data, 16)) {
+        aligned_launch.template operator()<true>();
+        return true;
+      }
+    }
+    aligned_launch.template operator()<false>();
+    return true;
+  }
+}
+
 // ---------------------------------------------------------------- dispatch
 
 /**
@@ -2559,6 +2845,12 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
       return;
     }
   }
+  if constexpr (std::is_same_v<SumsT, float>) {
+    if (rrbk_use_bitmap(m, n, k)) {
+      rrbk_bitmap(d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run);
+      return;
+    }
+  }
   rrbk_csr(d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run);
 }
 
@@ -2611,6 +2903,12 @@ void reduce_rows_by_key(const DataIteratorT d_A,
       (is_floating_point_v<SumsT> && sizeof(WeightT) <= sizeof(SumsT)),
     "Floating weight type is broader than the sum type. Instead of silently casting down the "
     "weight precision, we throw an error here.");
+
+  if (rrbk_try_short_low(d_A, static_cast<int64_t>(lda), d_keys, d_weights,
+                         static_cast<int64_t>(nrows), static_cast<int64_t>(ncols),
+                         static_cast<int64_t>(nkeys), d_sums, stream, dry_run, reset_sums)) {
+    return;
+  }
 
   if (rrbk_try_short_grouped(d_A,
                              static_cast<int64_t>(lda),
