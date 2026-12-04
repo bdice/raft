@@ -78,12 +78,16 @@ std::vector<uint32_t> make_keys(int64_t rows, uint32_t keys, uint64_t seed, bool
 }
 
 template <typename T>
-uint64_t digest(const rmm::device_uvector<T>& output, cudaStream_t stream)
+void copy_output(const rmm::device_uvector<T>& output, std::vector<T>& host, cudaStream_t stream)
 {
-  std::vector<T> host(output.size());
   RAFT_CUDA_TRY(cudaMemcpyAsync(
     host.data(), output.data(), host.size() * sizeof(T), cudaMemcpyDeviceToHost, stream));
   RAFT_CUDA_TRY(cudaStreamSynchronize(stream));
+}
+
+template <typename T>
+uint64_t digest(const std::vector<T>& host)
+{
   auto bytes    = reinterpret_cast<const unsigned char*>(host.data());
   uint64_t hash = 14695981039346656037ULL;
   for (std::size_t byte = 0; byte < host.size() * sizeof(T); ++byte) {
@@ -93,8 +97,22 @@ uint64_t digest(const rmm::device_uvector<T>& output, cudaStream_t stream)
 }
 
 template <typename T>
-void run(
-  int64_t rows, int64_t keys, int64_t columns, int repeats, uint64_t seed, bool zipf, bool weighted)
+uint64_t digest(const rmm::device_uvector<T>& output, cudaStream_t stream)
+{
+  std::vector<T> host(output.size());
+  copy_output(output, host, stream);
+  return digest(host);
+}
+
+template <typename T>
+void run(int64_t rows,
+         int64_t keys,
+         int64_t columns,
+         int repeats,
+         uint64_t seed,
+         bool zipf,
+         bool weighted,
+         bool verify_repetitions)
 {
   raft::resources handle;
   auto stream      = raft::resource::get_cuda_stream(handle);
@@ -136,12 +154,20 @@ void run(
                                              true);
   };
   reduce();
-  auto warmup_digest = digest(output, cuda_stream);
+  std::vector<T> baseline, actual;
+  const auto warmup_digest = [&] {
+    if (!verify_repetitions) { return digest(output, cuda_stream); }
+    baseline.resize(output.size());
+    actual.resize(output.size());
+    copy_output(output, baseline, cuda_stream);
+    return digest(baseline);
+  }();
   cudaEvent_t start{}, stop{};
   RAFT_CUDA_TRY(cudaEventCreate(&start));
   RAFT_CUDA_TRY(cudaEventCreate(&stop));
   bool capture = std::getenv("RAFT_PROFILE") != nullptr;
   std::vector<float> times(repeats);
+  int first_mismatch = -1;
   for (int repetition = 0; repetition < repeats; ++repetition) {
     evict_cache<<<4096, 256, 0, cuda_stream>>>(eviction.data(), evict_words, repetition);
     if (capture) {
@@ -154,10 +180,21 @@ void run(
     RAFT_CUDA_TRY(cudaEventSynchronize(stop));
     if (capture) { RAFT_CUDA_TRY(cudaProfilerStop()); }
     RAFT_CUDA_TRY(cudaEventElapsedTime(&times[repetition], start, stop));
+    if (verify_repetitions) {
+      copy_output(output, actual, cuda_stream);
+      if (std::memcmp(baseline.data(), actual.data(), actual.size() * sizeof(T)) != 0) {
+        first_mismatch = repetition;
+        break;
+      }
+    }
   }
-  auto measured_digest = digest(output, cuda_stream);
   RAFT_CUDA_TRY(cudaEventDestroy(start));
   RAFT_CUDA_TRY(cudaEventDestroy(stop));
+  if (first_mismatch >= 0) {
+    throw std::runtime_error("Reduction output differs from warm-up at repetition " +
+                             std::to_string(first_mismatch));
+  }
+  const auto measured_digest = verify_repetitions ? digest(actual) : digest(output, cuda_stream);
   for (int repetition = 0; repetition < repeats; ++repetition) {
     std::printf("%d,%.9f,%016llx,%016llx\n",
                 repetition,
@@ -207,12 +244,7 @@ std::vector<T> verify_reduction(const std::vector<T>& input,
                                              d_output.data(),
                                              cuda_stream,
                                              true);
-    RAFT_CUDA_TRY(cudaMemcpyAsync(output.data(),
-                                  d_output.data(),
-                                  output.size() * sizeof(T),
-                                  cudaMemcpyDeviceToHost,
-                                  cuda_stream));
-    RAFT_CUDA_TRY(cudaStreamSynchronize(cuda_stream));
+    copy_output(d_output, output, cuda_stream);
     if (repetition == 0) { first = output; }
     if (std::memcmp(first.data(), output.data(), output.size() * sizeof(T)) != 0) {
       throw std::runtime_error("Validation case produced different output bits across repeats");
@@ -304,10 +336,11 @@ int main(int argc, char** argv)
       verify();
       return 0;
     }
-    if (argc != 9) {
+    const bool verify_repetitions = argc == 10 && std::string(argv[9]) == "--verify";
+    if (argc != 9 && !verify_repetitions) {
       std::fprintf(stderr,
                    "usage: reduction verify | float|double uniform|zipf weighted|unweighted ROWS "
-                   "KEYS COLUMNS REPEATS SEED\n");
+                   "KEYS COLUMNS REPEATS SEED [--verify]\n");
       return 2;
     }
     std::string dtype = argv[1], distribution = argv[2], weighting = argv[3];
@@ -325,11 +358,11 @@ int main(int argc, char** argv)
       throw std::invalid_argument("Invalid reduction benchmark parameters");
     }
     if (dtype == "float") {
-      run<float>(
-        rows, keys, columns, repeats, seed, distribution == "zipf", weighting == "weighted");
+      run<float>(rows, keys, columns, repeats, seed, distribution == "zipf", weighting == "weighted",
+                 verify_repetitions);
     } else {
-      run<double>(
-        rows, keys, columns, repeats, seed, distribution == "zipf", weighting == "weighted");
+      run<double>(rows, keys, columns, repeats, seed, distribution == "zipf", weighting == "weighted",
+                  verify_repetitions);
     }
   } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
