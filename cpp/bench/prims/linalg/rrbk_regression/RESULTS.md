@@ -19,11 +19,17 @@ The largest relative slowdown was weighted uniform FP32 at 10,000 keys and 4 col
 
 A separate GB300 verification ran five byte-for-byte comparisons at each of the 752 reduction shapes. All matched each other and the full-sweep fingerprints. Three complete fits also produced identical centroid arrays at all 25 training shapes on the GB300. [Direct reduction checks](results/gb300-2026-12-03/round4-bytewise-reductions.csv) · [Training fingerprints](results/gb300-2026-12-03/round4-training-repeatability.csv)
 
+## Exact CPU reference for 576 reduction shapes
+
+A CPU implementation accumulates the seeded products in signed 128-bit integers and rounds once to the output type. It covers every output in all 512 cuML shapes and in 64 cuVS shapes at 1,000 and 10,000 keys with 1, 4, 16 and 64 columns. It computes separate references for rounding each product before summing and for summing the exact products. These choices differ in at least one output cell for all 32 weighted cuVS shapes and 248 of 256 weighted cuML shapes. [Rebuildable CPU oracle and test fixtures](results/gb300-2026-12-03/cpu-exact-reference.zip)
+
+On the GB300, both the fixed-point and two-plane FP32 ablations matched the rounded-product reference in every output of all 32 targeted FP32 cuVS shapes. A different fingerprint for a fixed-order floating-point tree records a numerical difference from that reference. The fingerprint alone does not quantify the error. [Fourth-sweep full-array fingerprints](results/gb300-2026-12-03/round4-exact-oracle-comparison.csv)
+
 ## Finite FP64 sums across intermediate overflow
 
 Two RAFT fixes preserve finite results through overflow in the narrow FP64 kernels. One retains the full significand and exponent for exceptional finite products. The other accumulates a pre-existing output in the exact replay before the final rounding and detects nonfinite intermediate sums in the bucket reduction. A four-column shuffle example returned `DBL_MAX` at reviewed `315cede8`, infinity at fork `77285ce1`, and `DBL_MAX` again at `80880708`.
 
-On RTX 1000 Ada, the fixed modular code matched all 80 public-API oracle cases. The previous fork matched 44, and the reviewed PR matched 38. Eight of the reviewed differences involved NaN bit patterns. All three builds preserved the absent keys and neighboring values. The complete CUDA reduction suite passed all 62 tests on Ada at the fixed checkpoint. [Source, per-revision audit results, build instructions and test logs](results/gb300-2026-12-03/fp64-overflow-audit.zip)
+The fixed modular code matched all 80 public-API oracle cases on both the GB300 and RTX 1000 Ada. Both devices returned identical values at the tested cells and preserved the empty and neighboring keys. On Ada, the previous fork matched 44 cases and the reviewed PR matched 38. Eight reviewed differences involved NaN bit patterns. All 62 CUDA reduction tests passed on each GPU at the fixed checkpoint. [Source, per-device audit results, build instructions and test logs](results/gb300-2026-12-03/fp64-overflow-audit.zip)
 
 ## Nsight kernel measurements
 
@@ -55,6 +61,19 @@ An allocation control isolated the default RMM allocation, one small GPU touch, 
 
 In a paired run of all 25 fits, the core kernels met the 10% limit in 25/25 cases. The wide-feature specialization met it in 24/25. At 100,000 clusters and 3,072 features, median time ratios were 1.091× for the core and 0.987× for the specialization. At 100,000 clusters and 1,536 features they were 1.042× and 0.987×. The wide build missed at ten clusters and 32 features (1.211×); this shape cannot enter the specialization, which requires at least 512 features. The recorded per-case gate includes that timing. [Core heatmap](results/gb300-2026-12-03/training-core.png) · [Wide-feature heatmap](results/gb300-2026-12-03/training-keywide.png) · [Medians](results/gb300-2026-12-03/training-kernels-medians.csv) · [375 timing samples](results/gb300-2026-12-03/training-kernels-timings.csv.gz) · [Core source patch](results/gb300-2026-12-03/training-core.patch.gz) · [Wide source patch](results/gb300-2026-12-03/training-keywide.patch.gz)
 
+### Counterbalanced training recheck
+
+Six additional rounds tested all six run orders of upstream, the core kernels, and the wide-feature specialization on six training configurations. Each entry shows the pooled ratio of 30 complete fits per build and the number of five-fit rounds over the 1.10 limit. The 10-cluster, 32-feature case cannot enter the wide specialization and serves as a control for between-run variation. [Per-round medians](results/gb300-2026-12-03/training-order-recheck-medians.csv) · [540 individual timings](results/gb300-2026-12-03/training-order-recheck-samples.csv.gz)
+
+| Clusters | Features | Core time / upstream | Core rounds over limit | Wide time / upstream | Wide rounds over limit |
+|---:|---:|---:|---:|---:|---:|
+| 10 | 32 | 1.011× | 0/6 | 1.012× | 0/6 |
+| 10,000 | 128 | 1.075× | 0/6 | 1.064× | 0/6 |
+| 10,000 | 1,536 | 1.042× | 0/6 | 1.036× | 0/6 |
+| 100,000 | 768 | 1.059× | 0/6 | 0.994× | 0/6 |
+| 100,000 | 1,536 | 1.089× | 2/6 | 0.936× | 0/6 |
+| 100,000 | 3,072 | 1.092× | 0/6 | 0.988× | 0/6 |
+
 ## First differing cluster assignments
 
 In the one-million-row, 32-feature fit with ten final clusters, both GPUs started with the same three coarse centers. The input, initial labels, first RAFT sums, counts, normalized centers, and supplied distance norms matched. On the next assignment, **236 of 1,000,000 labels differed between Ada and GB300**. The next RAFT reduction received those different labels. Both automatic cuVS distance plans selected cuTile TF32. Forcing cuTile reproduced the automatic labels on each GPU and matched all eight fingerprints from its real training trace. With common inputs, forcing CUTLASS gave 267 cross-device label differences and forcing the unfused backend gave 247. [Trace, source, and label arrays](results/gb300-2026-12-03/first-assignment.zip) · [All backend pairs](results/gb300-2026-12-03/first-assignment-backend-pairs.csv) · [FP64 distance reference](results/gb300-2026-12-03/first-assignment-backend-errors.csv)
@@ -77,7 +96,7 @@ The shared row-list implementation in commit `cb296de5` met the limit in 18 of 2
 
 Nsight Systems counted 672 short row-list reductions in the 1,000-cluster, 768-feature fit. Their combined GPU time was 43.64 ms, or 25.2% of kernel time. The fused nearest-neighbor kernel accounted for 48.1%. Nsight Compute measured one row-list launch at 69.86 µs, 56 registers per thread, 15.8% achieved warp occupancy and 1.42 TB/s of DRAM traffic. The unprofiled fit and reduction timings determine performance-gate status. [Nsight Systems kernel and API summaries](results/gb300-2026-12-03/nsys.csv) · [Nsight Compute counters and units](results/gb300-2026-12-03/ncu.csv)
 
-The ablation archive includes the unprofiled samples, per-grid gate counts, and exact source patches for 102 measured variants. Each patch was reapplied to the recorded base commit and its SHA-256 checked against the compiled header. It includes the full 512-case small-key sweep. [Ablation data and source patches](results/gb300-2026-12-03/ablations.zip)
+The ablation archive contains unprofiled samples and exact source patches for 141 measured kernel variants. Each patch was reapplied to the recorded base commit and its SHA-256 checked against the compiled header. It includes the full 512-case small-key sweep. Across 312 variant, run and shape combinations tested on both devices, independent RTX 1000 Ada fingerprints matched the GB300 warm-up and final output. [Ablation data and source patches](results/gb300-2026-12-03/ablations.zip) · [Paired cross-device fingerprints](results/gb300-2026-12-03/ablation-cross-device.csv)
 
 ## Second full sweep, December 3
 
