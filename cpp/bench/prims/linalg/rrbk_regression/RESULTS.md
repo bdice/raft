@@ -5,6 +5,21 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Seventh full sweep
+
+**750/777 cases met the 10% upstream limit.** This build selects between two exact four-column FP32 kernels using a sample of the labels. It also uses a fixed row order for the 100- and 128-column key panels. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round7-medians.csv) · [All timings](results/gb300-2026-12-03/round7-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round7-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round7-cuml.png) | 511/512 | 0.716× | 1.100× | [Ada and GB10](results/gb300-2026-12-03/round7-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round7-cuvs.png) | 214/240 | 0.767× | 6.435× | [Ada and GB10](results/gb300-2026-12-03/round7-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round7-training.png) | 25/25 | 0.900× | 1.080× | [B100 and H100](results/gb300-2026-12-03/round7-training.png) |
+
+The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 162.2 µs versus 25.2 µs upstream.
+
+<!-- round7-direct-checks -->
+The seventh build produced the same fingerprints on the GB300 and Ada for all 752 reductions. The Ada materialized 720 inputs and generated the remaining 32 full-size inputs on demand. The native unit build passed 66 tests. [Numerical checks and exact test source](results/gb300-2026-12-03/round7-direct-checks.zip)
+
 ## Sixth full sweep
 
 **749/777 cases met the 10% upstream limit.** This revision combines exact four-column FP32 accumulation, a certified weighted FP64 reduction and the wide-feature fit kernel. It uses stream-ordered scratch for eligible large allocations on the stock allocator. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round6-medians.csv) · [All timings](results/gb300-2026-12-03/round6-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round6-build.zip)
@@ -104,6 +119,9 @@ A separate scatter control used the same million rows, weights, keys and four co
 
 <!-- device-heap-control -->
 On the GB300, a cooperative kernel that allocated and freed its own scratch on the stock device heap spent 6.72 µs in allocation and 5.34 µs in free at 80,000 bytes. Against the same preallocated kernel, the median device-body cost increased by 13.06 µs at 80,000 bytes and 15.17 µs at 320,000 bytes. [GB300 and Ada allocation controls](results/gb300-2026-12-03/stock-device-heap.zip)
+
+<!-- atomic-width -->
+A broader control timed output clearing and scatter across 64 combinations of width, key count, input type, label distribution and weighting. At 10,000 uniform keys and 16 weighted FP32 columns, native four-wide FP32 atomics took 25.25 µs. Unreturned scalar 32-bit and 64-bit integer atomics took 43.65 and 45.71 µs. The full upstream reduction took 27.26 µs. At four columns, the 64-bit integer control took 19.06 µs, leaving a much smaller gap to the native vector control at 19.04 µs. The raw operations exclude workspace allocation, deterministic conversion and replay. [All 5,600 GB300 timings, carry counts, sources and native build](results/gb300-2026-12-03/atomic-width-evidence.zip)
 
 ## Third full sweep, December 3
 
