@@ -17,6 +17,8 @@ Both reduction grids use one million rows with float and double sums, uniform an
 
 The review does not publish the training input generator, row count, or timing procedure. This harness uses one million uniform FP32 rows, seed 3208 and 20 iterations. After one warm-up, it measures five complete fit calls through CUDA stream synchronization. Runs interleave variants by case, rotate their order, and save each sample to CSV.
 
+Running the training binary with a trailing `--verify` compares every centroid bit after each fit with the warm-up output. It also prints a 64-bit FNV-1a fingerprint of the final centroid array for independent builds. These checks run outside the timed fit.
+
 ## Build and measure
 
 The upstream baseline used for the same-device performance gate is `b74966fbea46a48021b2fdcc36889f9a123aeaeb`. The reviewed PR head is `315cede844dbf2a152c265cb3857936ee5b912ef`. The older kernel benchmark compared `8b610d95b8792a540357455adf68b57a3ef9d193` against `510ff40d7df4350faf1f8b45ec62bbaa4c9b6e21`. The training driver builds cuVS's float fit from `99f8f00e66c7e1ee7bb4c92359a1c07bd9ecf562` and CUTLASS `v4.1.0` against each RAFT checkout. Both builds link a common adapter to the prebuilt cuVS L2 distance dispatcher. The adapter bounds-checks its 32-bit indexing. Use CUDA 13 and `libcuvs=27.02.00a38=cuda13_261130054949_99f8f00e` from `rapidsai-nightly`, with the matching CUDA development libraries.

@@ -14,6 +14,7 @@
 
 #include <cuvs/cluster/kmeans.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -21,6 +22,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 __global__ void fill_uniform(float* data, uint64_t size, uint64_t seed)
 {
@@ -115,8 +117,23 @@ int main(int argc, char** argv)
     }
     if (verify) {
       unsigned changed = 0;
-      RAFT_CUDA_TRY(cudaMemcpy(&changed, mismatch.data(), sizeof(changed), cudaMemcpyDeviceToHost));
+      RAFT_CUDA_TRY(cudaMemcpyAsync(
+        &changed, mismatch.data(), sizeof(changed), cudaMemcpyDeviceToHost, stream.get()));
+      raft::resource::sync_stream(resources);
       if (changed) { throw std::runtime_error("centroid bits differ between repeated fits"); }
+      const auto* bytes = reinterpret_cast<const unsigned char*>(centroids.data_handle());
+      const size_t size = static_cast<size_t>(count) * sizeof(float);
+      std::vector<unsigned char> chunk(std::min<size_t>(size, 1u << 20));
+      uint64_t hash = 14695981039346656037ull;
+      for (size_t offset = 0; offset < size; offset += chunk.size()) {
+        const auto length = std::min(chunk.size(), size - offset);
+        RAFT_CUDA_TRY(cudaMemcpy(chunk.data(), bytes + offset, length, cudaMemcpyDeviceToHost));
+        for (size_t i = 0; i < length; ++i) {
+          hash = (hash ^ chunk[i]) * 1099511628211ull;
+        }
+      }
+      std::cout << "centroid_fnv1a64," << std::hex << std::setfill('0') << std::setw(16) << hash
+                << '\n';
     }
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
