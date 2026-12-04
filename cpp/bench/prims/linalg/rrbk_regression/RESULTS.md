@@ -5,6 +5,20 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Fifth full sweep
+
+**748/777 cases met the 10% upstream limit.** This candidate adds unweighted FP64 values on a fixed lattice and replays exceptional cells. The paired controls are upstream b74966fb and the fourth-sweep kernels. The GB300 sweep collected 45,495 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round5-medians.csv) · [All timings](results/gb300-2026-12-03/round5-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round5-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round5-cuml.png) | 511/512 | 0.720× | 1.193× | [Ada and GB10](results/gb300-2026-12-03/round5-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round5-cuvs.png) | 214/240 | 0.801× | 10.672× | [Ada and GB10](results/gb300-2026-12-03/round5-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round5-training.png) | 23/25 | 0.913× | 1.150× | [B100 and H100](results/gb300-2026-12-03/round5-training.png) |
+
+The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 290.6 µs versus 27.2 µs upstream.
+
+On the eight unweighted narrow FP64 cases, the candidate met the gate in 6 cases and the paired fourth-sweep control in 4. At 10,000 keys and four uniform columns, the medians were 32.7 µs for the candidate, 131.2 µs for the control, and 22.7 µs upstream. This input generator produces multiples of 2⁻⁵². The additive fast path has a separate exact replay for off-lattice inputs. The source archive preserves this experimental revision.
+
 ## Fourth full sweep
 
 **745/777 cases met the 10% upstream limit.** This GB300 run paired the core production kernels with NVIDIA/raft `b74966fb` in rotated order. It recorded 30,330 unprofiled samples and used the same per-case median gate as the third sweep. [All case medians](results/gb300-2026-12-03/round4-medians.csv) · [Timing samples](results/gb300-2026-12-03/round4-timings.csv.gz) · [Measured source patch](results/gb300-2026-12-03/round4-kernel.patch.gz)
@@ -38,6 +52,8 @@ The archive includes 18 GB300 scenarios with original Nsight Systems and Compute
 At 10,000 keys and four weighted FP64 columns, upstream launched one scatter kernel. Systems measured 18.08 µs and Compute measured 2.37 TB/s of DRAM traffic on uniform keys. At 64 weighted FP32 columns the third-sweep CSR gather alone took 75.4 µs, with another 65.0 µs across the sort, offset, scan and input-preparation kernels. Compute measured 3.83 TB/s in the gather. The paired unprofiled upstream time at this width is about 74 µs. Improving only the host allocation would leave the gather and sorting work on the GPU.
 
 At 10,000 keys and four weighted FP32 columns, the original four-column bin scatter took 674.3 µs on Zipf labels. Its busiest L2 partition reached 82.0% of peak throughput while the partition average was 2.43% and DRAM traffic was 36.1 GB/s. These counters are consistent with many updates targeting a few hot cells. Compact bins reduced the scatter to 131.5 µs on Zipf. On uniform keys, the compensated four-column prototype took 36.2 µs in its accumulation kernel. The upstream scatter took 13.7 µs in Systems and the paired upstream reduction took about 19 µs end to end.
+
+A separate scatter control used the same million rows, weights, keys and four columns with output storage allocated before timing. On uniform keys, native FP32 vector atomics took 17.06 µs. Integer64 atomics took 35.49 µs with one thread per row and 19.07 µs with one thread per element. On Zipf those three times were 223.90, 797.36 and 174.59 µs. The control includes clearing the output and issuing the scatter. The end-to-end RAFT timings also include any workspace, conversion and deterministic finalization. [All 560 scatter samples, seven operations and exact source](results/gb300-2026-12-03/four-column-atomic-control.zip)
 
 ## Third full sweep, December 3
 
