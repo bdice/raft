@@ -6,6 +6,7 @@ import argparse
 import csv
 import gzip
 from collections import defaultdict
+from math import isfinite
 from pathlib import Path
 from statistics import median
 
@@ -25,22 +26,38 @@ def observation(row):
     return tuple(row[field] for field in FIELDS)
 
 
+def positive(value):
+    number = float(value)
+    if not isfinite(number) or number <= 0:
+        raise ValueError(f"Invalid timing value {value!r}")
+    return number
+
+
 def measure(review, fork):
     samples = defaultdict(lambda: defaultdict(list))
     with gzip.open(review, "rt", newline="") as source:
         for row in csv.DictReader(source):
             if row["variant"] in ("pr", "base"):
-                samples[observation(row)][row["variant"]].append(float(row["milliseconds"]))
+                repetitions = samples[observation(row)][row["variant"]]
+                repetitions.append((int(row["repetition"]), positive(row["milliseconds"])))
+    current = {}
     with fork.open(newline="") as source:
-        current = {observation(r): float(r["time_over_upstream"]) for r in csv.DictReader(source)}
+        for row in csv.DictReader(source):
+            key = observation(row)
+            if key in current:
+                raise ValueError(f"Duplicate fork median at {key}")
+            current[key] = positive(row["time_over_upstream"])
     if samples.keys() != current.keys():
         raise ValueError("The reviewed build and fork have different grids")
     timed = {}
     for case, arms in samples.items():
         expected = 5 if case[0] == "training" else 20
-        if set(arms) != {"pr", "base"} or any(len(values) != expected for values in arms.values()):
+        ordered = {arm: sorted(values) for arm, values in arms.items()}
+        if set(arms) != {"pr", "base"} or any(
+            [rep for rep, _ in values] != list(range(expected)) for values in ordered.values()
+        ):
             raise ValueError(f"Incomplete reviewed timing samples at {case}")
-        timed[case] = median(arms["pr"]) / median(arms["base"])
+        timed[case] = median(v for _, v in arms["pr"]) / median(v for _, v in arms["base"])
     return timed, current
 
 
@@ -54,7 +71,7 @@ def published(path):
                 cell = historical[row["grid"].lower(), row["gpu"]]
                 if key in cell:
                     raise ValueError(f"Duplicate published reduction at {key}")
-                cell[key] = float(value)
+                cell[key] = positive(value)
     for gpu, ratios in REFERENCE.items():
         historical["training", gpu] = {
             (i, j): 1 / speedup for i, row in enumerate(ratios) for j, speedup in enumerate(row)

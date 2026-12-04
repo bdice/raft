@@ -1,0 +1,21 @@
+{
+  "cuml": {
+    "count": 512,
+    "above": 1,
+    "geometric_mean": 0.7141127505384811,
+    "worst": 4.148562275359424
+  },
+  "cuvs": {
+    "count": 240,
+    "above": 22,
+    "geometric_mean": 0.6886016158167001,
+    "worst": 5.085680491282259
+  },
+  "training": {
+    "count": 25,
+    "above": 0,
+    "geometric_mean": 0.904185758222474,
+    "worst": 1.0606694876685254
+  },
+  "unstable_reductions": 0
+}

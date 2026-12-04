@@ -36,9 +36,11 @@ All 752 direct reductions matched on Ada and GB300. Five additional native calls
 
 The public 64-column regression test covers keys with 4,095, 4,096 and 4,097 rows, an invalid 64-bit label, and a minimum subnormal between two large canceling terms. The preceding implementation returned zero in that last case. The chunked and compact builds passed all 84 native RAFT tests. Across the four extreme-input arrays, weighted outputs had a maximum scaled error of 0.604. Across the eight additional million-row finite-input stress cases, the maximum was 0.4992. [Native regression test and control failure](results/gb300-2026-12-03/round16-c64-unit-test.zip) · [Stress heatmap](results/gb300-2026-12-03/round16-c64-broad-inputs.png)
 
-End-to-end cuVS fits repeated on each device. The ten shapes that fit on both GPUs produced different final centroid fingerprints between Ada and GB300. An earlier traced run with the same input identified the first discrepancy in cuVS distance-based assignment, before the following RAFT sum. [Current centroid comparisons](results/gb300-2026-12-03/round16-bounded-cross-device-fits.zip) · [First differing cluster assignments](#first-differing-cluster-assignments)
+On GB300, Compute Sanitizer reported zero errors in all four memcheck and synccheck runs of the public cancellation test across the chunked and one-light-key builds. [Instrumented tests and binary fingerprints](results/gb300-2026-12-03/round16-c64-sanitizer.zip)
 
-The lower-memory implementation used 17.04 MB of temporary storage at 1,000 keys versus 44.17 MB for chunked replay. With one light key per block, weighted uniform wide-exponent inputs took 533.02 µs versus 568.10 µs for chunked replay. Weighted Zipf at the same size took 1,130.72 versus 677.15 µs. The branch retains chunked replay. [Seeded paired timing](results/gb300-2026-12-03/round16-compact1-comparison.zip) · [Wide and sparse input heatmap](results/gb300-2026-12-03/round16-compact1-broad-inputs.png) · [All four stress arms and CPU reference](results/gb300-2026-12-03/round16-compact1-broad-inputs.zip)
+End-to-end cuVS fits repeated on each device. All ten comparable fits produced different final centroids between Ada and GB300, even after allowing cluster IDs to be permuted. On 2,048 shared training rows per fit, Ada’s mean squared distance to the nearest center ranged from 0.1025% lower to 0.1774% higher than GB300’s. An earlier traced run with the same input identified the first discrepancy in cuVS distance-based assignment, before the next RAFT sum. [Centroid-quality heatmap](results/gb300-2026-12-03/round16-bounded-centroid-quality.png) · [Per-shape distances and errors](results/gb300-2026-12-03/round16-bounded-centroid-errors.csv) · [Full-array verification and sampled rows](results/gb300-2026-12-03/round16-bounded-centroid-quality.zip) · [Repeated fit fingerprints](results/gb300-2026-12-03/round16-bounded-cross-device-fits.zip) · [First differing cluster assignments](#first-differing-cluster-assignments)
+
+The lower-memory implementation used 17.04 MB of temporary storage at 1,000 keys versus 44.17 MB for chunked replay. With one light key per block, weighted uniform wide-exponent inputs took 533.02 µs versus 568.10 µs for the original chunked prototype. Weighted Zipf at the same size took 1,130.72 versus 677.15 µs. The branch retains chunked replay. The separate seeded timing includes the modular branch build. [Seeded paired timing](results/gb300-2026-12-03/round16-compact1-comparison.zip) · [Wide and sparse input heatmap](results/gb300-2026-12-03/round16-compact1-broad-inputs.png) · [All four stress arms and CPU reference](results/gb300-2026-12-03/round16-compact1-broad-inputs.zip)
 
 Grouping eight light keys per block took 6.33 ms for wide-exponent weighted Zipf inputs at 1,000 keys. Each block processed its active keys serially. [Five-arm timing comparison](results/gb300-2026-12-03/round16-compact-comparison.zip) · [Stress heatmap](results/gb300-2026-12-03/round16-compact-broad-inputs.png) · [Stress timings](results/gb300-2026-12-03/round16-compact-broad-inputs.zip) · [Eight-key patch](results/gb300-2026-12-03/round16-bounded-compact.patch.gz) · [Eight-key numerical tests](results/gb300-2026-12-03/round16-bounded-compact-adversarial.zip) · [One-key patch relative to eight keys](results/gb300-2026-12-03/round16-bounded-compact1.patch.gz) · [One-key numerical tests](results/gb300-2026-12-03/round16-compact1-numerical-conditions.zip)
 
@@ -47,6 +49,22 @@ For weighted uniform FP32 with 10,000 keys and 16 columns, a bulk integer scatte
 On wide-exponent Zipf inputs, Nsight Systems timed replay at 6,001.6 µs with eight light keys per block, 846.7 µs with one, and 310.5 µs with chunked replay. The compact kernels produced the same global atomic traffic. Processing one light key per block reduced the largest serial workload from 29,384 to 4,057 rows and increased measured SM throughput from 2.97% to 21.53%. [Eight Systems captures and five Compute captures, stage timings and counters](results/gb300-2026-12-03/round16-broad-replay-profiles.zip)
 
 Four fresh, order-balanced rounds reran all 23 shapes initially above 1.06× upstream. 20 exceeded 1.10× in all four rounds and 1 crossed the threshold between rounds. Other cells retain their full-sweep samples. [Raw full-sweep timings](results/gb300-2026-12-03/round16-bounded-timings.csv.gz) · [Raw rerun timings](results/gb300-2026-12-03/round16-bounded-recheck-samples.csv.gz)
+
+## Compact FP32 replay with one light key per block
+
+**754/777 cases met the 10% upstream limit.** This RAFT alternative uses one block per light key and 1,024-row tiles for keys with at least 4,096 rows. The eight changed 64-column FP32 reductions use the same numerical acceptance and exact replay as the branch. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round16-compact1-medians.csv) · [All timings](results/gb300-2026-12-03/round16-compact1-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round16-compact1-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round16-compact1-cuml.png) | 511/512 | 0.714× | 4.149× | [Ada and GB10](results/gb300-2026-12-03/round16-compact1-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round16-compact1-cuvs.png) | 218/240 | 0.689× | 5.086× | [Ada and GB10](results/gb300-2026-12-03/round16-compact1-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round16-compact1-training.png) | 25/25 | 0.904× | 1.061× | [B100 and H100](results/gb300-2026-12-03/round16-compact1-training.png) |
+
+The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 138.7 µs versus 27.3 µs upstream.
+
+### Numerical equivalence of the replay schedules
+
+All 752 direct reductions in the full GB300 sweep had the same output fingerprints as the modular chunked build. All 25 full fits repeated on GB300, and all ten comparable centroid fingerprints on each GPU matched the chunked build on that device. The public CUDA test and both Compute Sanitizer diagnostics passed with the one-key replay build. [Cross-device reduction checks](results/gb300-2026-12-03/round16-compact1-numerical-checks.zip) · [Centroid comparisons](results/gb300-2026-12-03/round16-compact1-cross-device-fits.zip) · [Instrumented cancellation test](results/gb300-2026-12-03/round16-c64-sanitizer.zip)
 
 ## Bounded weighted and exact unweighted FP32 reductions
 
@@ -78,6 +96,12 @@ The Systems and Compute captures used the upstream and fork binaries from the bo
 | 1,000 × 64 | Upstream | 78.464 | 73.792 | `sum_rows_by_key_kernel_rowmajor_elementwise` | 70.464 |
 
 [Kernel counters, event boundaries and build fingerprints](results/gb300-2026-12-03/nsight-round16-bounded-reviewed.zip)
+
+### Smaller replay tiles and an unordered row index
+
+Reducing the heavy-key threshold from 4,096 to 1,024 rows and its tile length from 1,024 to 512 rows reduced serial work on skewed inputs. At 1,000 keys, wide-exponent weighted Zipf took 595.6 µs, versus 1,146.0 µs for the previous one-light-key implementation. At 10,000 keys the same comparison was 701.5 versus 1,189.2 µs. The smaller tiles increased two seeded weighted Zipf medians by approximately 11% relative to the previous one-light-key build. Each allocation was 878,849 bytes smaller. The numerical checks covered every cell of 48 candidate and deterministic-control arrays. [Paired heatmap](results/gb300-2026-12-03/round16-c64-smaller-tiles.png) · [Raw timings, actual workspace requests, boundary tests and patch](results/gb300-2026-12-03/round16-c64-smaller-tiles.zip)
+
+The bounded sums and exact replay combine integers, so the row index can change order without changing the output. An alternative assigned per-key ranks with warp-aggregated atomic counters. At 10,000 uniform keys the two seeded medians improved by 7–8% relative to the modular chunked build. At 10,000 Zipf keys those medians increased by 13–17%. Across eight seeded and eight stress shapes, seven exceeded their deterministic control by more than 10%. The stress comparison used the original flat chunked implementation. All eight seeded fingerprints and every cell of the eight broad-input outputs matched the CPU model. [Row-index implementation, matched timing and numerical evidence](results/gb300-2026-12-03/round16-c64-ticket-comparison.zip)
 
 ### Paired reruns and numerical checks
 
