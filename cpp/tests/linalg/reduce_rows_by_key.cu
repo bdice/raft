@@ -1268,5 +1268,95 @@ TEST(ReduceRowsByKey, FP64FixedResidualRejectsAliasedWideLabels)
   }
 }
 
+TEST(ReduceRowsByKey, FP64ThreeLimbCarriesAndMixedReplay)
+{
+  constexpr int64_t rows = 262'147;
+  constexpr int64_t keys = 513;
+  const double max = std::numeric_limits<double>::max();
+  const double tiny = std::numeric_limits<double>::denorm_min();
+  const double inf = std::numeric_limits<double>::infinity();
+  const double nan = std::bit_cast<double>(uint64_t{0x7ff8000000000000ULL});
+  const double payload_nan = std::bit_cast<double>(uint64_t{0xfff8000000000123ULL});
+  const double off_limb = std::nextafter(0x1p-92, inf);
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle);
+  for (int64_t columns : {1, 4}) {
+    SCOPED_TRACE(::testing::Message() << "columns=" << columns);
+    const int64_t stride = columns + 3;
+    std::vector<double> values(rows * stride + 1, 0.0);
+    std::vector<uint64_t> labels(rows, std::numeric_limits<uint64_t>::max());
+    std::vector<double> expected(keys * columns, 0.0), output(expected.size());
+    int64_t position = 0;
+    auto plant = [&](uint64_t key, const std::vector<double>& terms, double sum, bool alternate) {
+      for (double value : terms) {
+        labels[position] = key;
+        for (int64_t col = 0; col < columns; ++col) {
+          values[1 + position * stride + col] = alternate && col % 2 != 0 ? -value : value;
+        }
+        for (int64_t col = columns; col < stride; ++col) {
+          values[1 + position * stride + col] = payload_nan;
+        }
+        ++position;
+      }
+      if (key < keys) {
+        for (int64_t col = 0; col < columns; ++col) {
+          expected[key * columns + col] = alternate && col % 2 != 0 ? -sum : sum;
+        }
+      }
+    };
+    plant(0, {2048.0}, 2048.0, true);
+    plant(1, {1536.0, 1536.0, -2048.0}, 1024.0, true);
+    plant(2, {0x1.fffffffffffffp39, 0x1p-92, -0x1.fffffffffffffp39}, 0x1p-92, true);
+    plant(3, {0x1p40, off_limb, -0x1p40}, off_limb, true);
+    plant(4, {1.0, 0x1p-53 + 0x1p-92}, std::nextafter(1.0, inf), true);
+    plant(5, {max, max, -max}, max, true);
+    plant(6, {max, max}, inf, true);
+    plant(7, {inf, -inf}, nan, false);
+    plant(8, {payload_nan}, nan, false);
+    plant(9, {-0.0}, 0.0, false);
+    plant(keys - 1, {0.25}, 0.25, true);
+    plant((uint64_t{1} << 32) | 1, {inf}, 0.0, false);
+    plant(std::numeric_limits<uint64_t>::max(), {inf}, 0.0, false);
+
+    // In C4 this band contains more than 128 replay cells and a mixed
+    // exponent span. More than one full-bin subpass is required.
+    for (unsigned key = 128; key < 224; ++key) {
+      if (key < 176) {
+        plant(key, {0x1p200, 0x1p149, -0x1p200}, 0x1p149, true);
+      } else {
+        plant(key, {max, tiny, -max}, tiny, true);
+      }
+    }
+    rmm::device_uvector<double> data(values.size(), stream), sums(expected.size(), stream);
+    rmm::device_uvector<uint64_t> key_data(labels.size(), stream);
+    for (int repeat = 0; repeat < 2; ++repeat) {
+      update_device(data.data(), values.data(), values.size(), stream);
+      update_device(key_data.data(), labels.data(), labels.size(), stream);
+      reduce_rows_by_key(data.data() + 1,
+                         stride,
+                         key_data.data(),
+                         static_cast<const double*>(nullptr),
+                         nullptr,
+                         rows,
+                         columns,
+                         keys,
+                         sums.data(),
+                         stream.get());
+      update_host(output.data(), sums.data(), output.size(), stream);
+      resource::sync_stream(handle);
+      for (std::size_t cell = 0; cell < expected.size(); ++cell) {
+        ASSERT_EQ(std::bit_cast<uint64_t>(output[cell]), std::bit_cast<uint64_t>(expected[cell]))
+          << "cell=" << cell << " permutation=" << repeat;
+      }
+      std::reverse(labels.begin(), labels.end());
+      for (int64_t row = 0; row < rows / 2; ++row) {
+        for (int64_t col = 0; col < stride; ++col) {
+          std::swap(values[1 + row * stride + col], values[1 + (rows - row - 1) * stride + col]);
+        }
+      }
+    }
+  }
+}
+
 }  // end namespace linalg
 }  // end namespace raft

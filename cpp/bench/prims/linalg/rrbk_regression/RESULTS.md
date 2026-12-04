@@ -20,6 +20,9 @@ The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys an
 <!-- round8-three-limb -->
 The three-limb build reduced time on all eight unweighted FP64 cases it dispatches. At 10,000 uniform keys and four columns, its median fell from 131.1 to 43.2 µs against 22.9 µs upstream. On the four Zipf cases it finished faster than upstream. In a separate frozen-executable run, all 32 combinations of input family, distribution, key count and width matched independently rounded integer-oracle results over ten repetitions. At the same four-column uniform shape, full-mantissa inputs took 46.2 µs and wide-exponent inputs took 889.9 µs. [Input families and numerical checks](results/gb300-2026-12-03/fp64-input-families.csv)
 
+<!-- round8-direct-checks -->
+The eighth build produced the same fingerprints on the GB300 and Ada for all 752 reductions. The Ada materialized 720 inputs and generated the remaining 32 full-size inputs on demand. The native unit build passed 68 tests. All 752 native reductions matched their sweep fingerprint in five additional byte-for-byte comparisons. The eighth build also reproduced the complete centroid arrays over three fits at all 25 shapes on the GB300. [Numerical checks and exact test source](results/gb300-2026-12-03/round8-direct-checks.zip)
+
 ## Seventh full sweep
 
 **750/777 cases met the 10% upstream limit.** This build selects between two exact four-column FP32 kernels using a sample of the labels. It also uses a fixed row order for the 100- and 128-column key panels. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round7-medians.csv) · [All timings](results/gb300-2026-12-03/round7-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round7-build.zip)

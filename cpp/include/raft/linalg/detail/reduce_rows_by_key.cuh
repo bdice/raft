@@ -9,6 +9,7 @@
 #include "reduce_rows_by_key_certified.cuh"
 #include "reduce_rows_by_key_fixed_residual.cuh"
 #include "reduce_rows_by_key_fp32_four.cuh"
+#include "reduce_rows_by_key_fp64_three_limb.cuh"
 #include "reduce_rows_by_key_scratch.cuh"
 
 #include <raft/core/detail/macros.hpp>
@@ -3286,6 +3287,11 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
   constexpr bool kIsDoublePointer =
     std::is_same_v<DataIteratorT, const double*> || std::is_same_v<DataIteratorT, double*>;
   if constexpr (std::is_same_v<SumsT, double> && kIsDoublePointer) {
+    if (rrbk_add52_three_limb::try_reduce(static_cast<const double*>(d_A),
+                                         ld, d_keys, d_weights, m, n, k, d_sums, st,
+                                         reset_sums, dry_run)) {
+      return;
+    }
     if (rrbk_certified54::try_reduce(static_cast<const double*>(d_A),
                                      ld,
                                      d_keys,
