@@ -34,6 +34,9 @@ For the 10,000-key, 64-column fork capture, the kernel and memset durations sum 
 
 [Kernel counters, event boundaries and build fingerprints](results/gb300-2026-12-03/nsight-round14-coalesced.zip)
 
+<!-- round14-direct-checks -->
+The combined fourteenth build produced the same fingerprints on the GB300 and Ada for all 752 reductions. The Ada materialized 720 inputs and generated the remaining 32 full-size inputs on demand. The native unit build passed 83 tests. All 752 native reductions matched their sweep fingerprint in five additional byte-for-byte comparisons. The combined build also reproduced the complete centroid arrays over three fits at all 25 shapes on the GB300. [Numerical checks and exact test source](results/gb300-2026-12-03/round14-direct-checks.zip)
+
 ## Sorted-label fix
 
 **756/777 cases met the 10% upstream limit.** This build maps invalid labels to a sentinel before the segmented and CSR sorts. It retains the R13 arithmetic for valid labels. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round14-sorted-medians.csv) · [All timings](results/gb300-2026-12-03/round14-sorted-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round14-sorted-build.zip)
