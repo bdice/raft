@@ -17,6 +17,9 @@ SPDX-License-Identifier: Apache-2.0
 
 The largest slowdown was the unweighted uniform FP64 reduction at 10,000 keys and 4 columns. It took 132.4 µs versus 22.8 µs upstream.
 
+<!-- round6-direct-checks -->
+The round6-planes reduction matched the Ada result on 48 targeted full-size shapes. The native unit build passed 65 tests with the same CUDA headers. All 752 native reductions matched their sweep fingerprint in five additional byte-for-byte comparisons. The promoted wide-feature build in `49ae71f8` also reproduced the complete centroid arrays over three fits at all 25 shapes on the GB300. [Numerical checks and exact test source](results/gb300-2026-12-03/round6-direct-checks.zip)
+
 ## Fifth full sweep
 
 **748/777 cases met the 10% upstream limit.** This candidate adds unweighted FP64 values on a fixed lattice and replays exceptional cells. The paired controls are upstream b74966fb and the fourth-sweep kernels. The GB300 sweep collected 45,495 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round5-medians.csv) · [All timings](results/gb300-2026-12-03/round5-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round5-build.zip)
@@ -66,6 +69,8 @@ Scaled error is absolute error divided by machine epsilon times the sum of absol
 
 All runs in the table had finite outputs and preserved canonical positive zero for empty cells. The separate FP64 input CLI check matched all 32 GB300 fingerprints to Ada and the independent CPU oracle across lattice, full-mantissa, mixed-power and wide-power inputs. It also passed eight legacy invocations and four invalid-option checks.
 The two q18 replay variants share all 16 output fingerprints.
+The public FP64 zero-background fixture passed 32 scenarios and 880,000 output-word comparisons per build across dense and reversed padded layouts. The q54 candidate differed from the exact control at four intended witness cells in each of the eight weighted-reset scenarios.
+The public FP64 active-background fixture passed 32 scenarios and 880,000 output-word comparisons per build across dense and reversed padded layouts. The q54 candidate differed from the exact control at four intended witness cells in each of the eight weighted-reset scenarios.
 
 [Per-case metrics](results/gb300-2026-12-03/observed-native-accuracy-cases.csv) · [Grouped metrics](results/gb300-2026-12-03/observed-native-accuracy-summary.csv) · [Raw checker JSONL, reference fingerprints and reproducibility bundle](results/gb300-2026-12-03/observed-native-accuracy.zip)
 
@@ -89,13 +94,16 @@ The fixed modular code matched all 80 public-API oracle cases on both the GB300 
 
 ## Nsight kernel measurements
 
-The archive includes 18 GB300 scenarios with original Nsight Systems and Compute reports and their CSV exports. Times in this section come from instrumented captures. The heatmap gates use independent, unprofiled CUDA-event timings. [Native reports with SHA-256 manifest](results/gb300-2026-12-03/nsight-reports.tar.gz) · [Systems breakdown](results/gb300-2026-12-03/nsight-systems-summary.csv) · [Compute counters](results/gb300-2026-12-03/nsight-compute-summary.csv)
+The archive includes 23 GB300 scenarios with original Nsight Systems and Compute reports and their CSV exports. Times in this section come from instrumented captures. The heatmap gates use independent, unprofiled CUDA-event timings. [Native reports with SHA-256 manifest](results/gb300-2026-12-03/nsight-reports.tar.gz) · [Systems breakdown](results/gb300-2026-12-03/nsight-systems-summary.csv) · [Compute counters](results/gb300-2026-12-03/nsight-compute-summary.csv)
 
 At 10,000 keys and four weighted FP64 columns, upstream launched one scatter kernel. Systems measured 18.08 µs and Compute measured 2.37 TB/s of DRAM traffic on uniform keys. At 64 weighted FP32 columns the third-sweep CSR gather alone took 75.4 µs, with another 65.0 µs across the sort, offset, scan and input-preparation kernels. Compute measured 3.83 TB/s in the gather. The paired unprofiled upstream time at this width is about 74 µs. Improving only the host allocation would leave the gather and sorting work on the GPU.
 
 At 10,000 keys and four weighted FP32 columns, the original four-column bin scatter took 674.3 µs on Zipf labels. Its busiest L2 partition reached 82.0% of peak throughput while the partition average was 2.43% and DRAM traffic was 36.1 GB/s. These counters are consistent with many updates targeting a few hot cells. Compact bins reduced the scatter to 131.5 µs on Zipf. On uniform keys, the compensated four-column prototype took 36.2 µs in its accumulation kernel. The upstream scatter took 13.7 µs in Systems and the paired upstream reduction took about 19 µs end to end.
 
 A separate scatter control used the same million rows, weights, keys and four columns with output storage allocated before timing. On uniform keys, native FP32 vector atomics took 17.06 µs. Integer64 atomics took 35.49 µs with one thread per row and 19.07 µs with one thread per element. On Zipf those three times were 223.90, 797.36 and 174.59 µs. The control includes clearing the output and issuing the scatter. The end-to-end RAFT timings also include any workspace, conversion and deterministic finalization. [All 560 scatter samples, seven operations and exact source](results/gb300-2026-12-03/four-column-atomic-control.zip)
+
+<!-- device-heap-control -->
+On the GB300, a cooperative kernel that allocated and freed its own scratch on the stock device heap spent 6.72 µs in allocation and 5.34 µs in free at 80,000 bytes. Against the same preallocated kernel, the median device-body cost increased by 13.06 µs at 80,000 bytes and 15.17 µs at 320,000 bytes. [GB300 and Ada allocation controls](results/gb300-2026-12-03/stock-device-heap.zip)
 
 ## Third full sweep, December 3
 
