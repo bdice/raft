@@ -5,6 +5,22 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Isolated FP64 16-column sweep
+
+**755/777 cases met the 10% upstream limit.** This build keeps the original RAFT calling convention and adds indexed exact replay for the 1,000-key, 16-column FP64 reductions. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round14-dpc16-medians.csv) · [All timings](results/gb300-2026-12-03/round14-dpc16-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round14-dpc16-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round14-dpc16-cuml.png) | 511/512 | 0.724× | 1.141× | [Ada and GB10](results/gb300-2026-12-03/round14-dpc16-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round14-dpc16-cuvs.png) | 219/240 | 0.692× | 3.553× | [Ada and GB10](results/gb300-2026-12-03/round14-dpc16-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round14-dpc16-training.png) | 25/25 | 0.892× | 1.066× | [B100 and H100](results/gb300-2026-12-03/round14-dpc16-training.png) |
+
+The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 89.5 µs versus 25.2 µs upstream.
+
+At 1,000 keys and 16 FP64 columns, the weighted uniform median fell from 239.22 µs in the previous full sweep to 107.25 µs. Paired upstream took 67.10 µs, leaving a 59.8% regression. The unweighted uniform median was 102.90 µs against 65.42 µs upstream. Both Zipf cases were faster than upstream, at 178.69 versus 1,002.70 µs unweighted and 175.74 versus 1,006.21 µs weighted.
+
+A separate matched run tested broad exponents and full significands at 262,144 rows. All ten candidate shape and input combinations matched the independent rounded-product reference. The six broad-input variants were 18.9% to 86.6% slower than the preceding fixed-order implementation. The source archive preserves the trial for review. [Paired controls, source, oracle and numerical checks](results/gb300-2026-12-03/round14-dpc16-target.zip)
+
 ## Thirteenth full sweep
 
 **756/777 cases met the 10% upstream limit.** The combined build uses the measured FP32 four- and sixteen-column changes and the fixed-order narrow FP64 change. The paired timings include temporary allocation through the original RAFT API. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round13-medians.csv) · [All timings](results/gb300-2026-12-03/round13-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round13-build.zip)
@@ -18,6 +34,9 @@ SPDX-License-Identifier: Apache-2.0
 The largest slowdown was the weighted uniform FP64 reduction at 1,000 keys and 16 columns. It took 239.2 µs versus 67.2 µs upstream.
 
 All 21 misses used uniform keys. Nine had one or four columns, eight had 16 columns, and four had 64 columns. The comparison heatmap shows the reviewed PR and the combined fork on the same GB300, each against its paired upstream control. [High-key-count cuVS heatmap](results/gb300-2026-12-03/round13-cuvs-reviewed-focus.png)
+
+<!-- round13-recheck -->
+Four fresh, order-balanced rounds repeated all 25 cases initially above 1.06× upstream. The pooled medians exceeded the 10% limit for 0 of 2 rechecked cuML reductions, 20 of 22 cuVS reductions and 0 of 1 balanced fits. [Per-round medians](results/gb300-2026-12-03/round13-recheck-medians.csv) · [Fresh samples](results/gb300-2026-12-03/round13-recheck-samples.csv.gz)
 
 <!-- round13-direct-checks -->
 The thirteenth build produced the same fingerprints on the GB300 and Ada for all 752 reductions. The Ada materialized 720 inputs and generated the remaining 32 full-size inputs on demand. The native unit build passed 82 tests. All 752 native reductions matched their sweep fingerprint in five additional byte-for-byte comparisons. The thirteenth build also reproduced the complete centroid arrays over three fits at all 25 shapes on the GB300. [Numerical checks and exact test source](results/gb300-2026-12-03/round13-direct-checks.zip)
@@ -37,6 +56,23 @@ Both GB300 builds used one million rows, seed 3208, uniform labels and weights. 
 The FP32 path spent 20.480 µs in scatter, 2.592 µs initializing scratch and sampling labels, and 2.944 µs finalizing outputs in Systems. The FP64 C4 and C1 paths spent 4.928 and 2.848 µs in their cooperative finish. For FP64 C4, the recorded Systems scatter and total GPU activity both fell. Its unprofiled end-to-end median rose from 25.504 to 45.456 µs.
 
 The candidate captures match the unprofiled fingerprints for all three shapes. All three also match the independent rounded-product CPU fingerprints. The Systems runs show instrumented submission gaps and waits. Use the unprofiled medians for end-to-end speed comparisons. The attachment records the individual CUDA API and GPU ranges, benchmark event boundaries, and the exact build and capture checksums. [Matched Round 13 narrow profiles](results/gb300-2026-12-03/nsight-round13-narrow.zip)
+
+### Preindexed row loads on GB300
+
+One million rows were grouped by uniform key on the host. Each timed kernel read the same index, multiplied in FP32 if weighted, accumulated rounded q41 units, and wrote all output cells. A separate kernel evicted cache before each timing. Each result array matched the direct-load control after every sample. The experiment excludes index construction, allocations and exact replay for off-grid products. The six kernel variants rotated through 20 repetitions on each input.
+
+For the weighted 64-row tiles, direct global loads were faster than both asynchronous copy variants in all six shapes.
+
+| Keys | Columns | Direct µs | Bulk copy µs | TMA gather4 µs |
+|---:|---:|---:|---:|---:|
+| 1,000 | 4 | 26.1 | 43.2 | 35.1 |
+| 1,000 | 16 | 49.4 | 61.7 | 55.6 |
+| 1,000 | 64 | 142.0 | 154.2 | 152.7 |
+| 10,000 | 4 | 33.1 | 74.0 | 42.8 |
+| 10,000 | 16 | 52.9 | 77.4 | 61.1 |
+| 10,000 | 64 | 121.1 | 129.3 | 123.1 |
+
+[All 1,440 timings, sources and compiled binary fingerprint](results/gb300-2026-12-03/preindexed-gather-gb300.zip)
 
 ## Isolated narrow FP64 sweep
 
