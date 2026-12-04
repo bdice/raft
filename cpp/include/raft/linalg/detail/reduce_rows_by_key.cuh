@@ -1782,6 +1782,144 @@ RAFT_KERNEL __launch_bounds__(kShortGroupedThreads, 2)
   }
 }
 
+constexpr int kListedTileRows    = 4096;
+constexpr int kListedRowsPerWarp = kListedTileRows / kShortGroupedWarps;
+constexpr int kListedAhead       = 4;
+
+template <int ColumnLanes,
+          bool Vectorized,
+          typename DataIteratorT,
+          typename KeysIteratorT,
+          typename IdxT>
+RAFT_KERNEL rrbk_short_listed_kernel(DataIteratorT data,
+                                     IdxT ld,
+                                     KeysIteratorT labels,
+                                     IdxT rows,
+                                     IdxT columns,
+                                     IdxT keys,
+                                     float* sums)
+{
+  // A warp stores the first key from the front and the second from the back.
+  // Each input row matches at most one key, so the lists cannot overlap.
+  __shared__ uint16_t lists[kShortGroupedWarps][kListedRowsPerWarp];
+  __shared__ uint16_t counts[kShortGroupedWarps][2];
+  __shared__ float warp_sums[kShortGroupedWarps][kShortGroupedVector][ColumnLanes];
+  __shared__ bool warp_present[kShortGroupedWarps];
+  const int warp             = threadIdx.x / WarpSize;
+  const int lane             = laneId();
+  const uint32_t prior_lanes = (1u << lane) - 1u;
+  const IdxT first_key       = static_cast<IdxT>(blockIdx.y) * 2;
+  const int key_slot         = warp / kShortGroupedWarpsPerKey;
+  const int row_warp         = warp % kShortGroupedWarpsPerKey;
+  const IdxT key             = first_key + key_slot;
+  const int row_group        = lane / ColumnLanes;
+  constexpr int row_groups   = WarpSize / ColumnLanes;
+  const int col_lane         = lane % ColumnLanes;
+  constexpr int column_tile  = ColumnLanes * kShortGroupedVector;
+  const IdxT column = static_cast<IdxT>(blockIdx.x) * column_tile + col_lane * kShortGroupedVector;
+  float acc[2][kShortGroupedVector]{};
+  bool any_match = false;
+
+  for (IdxT tile = 0; tile < rows; tile += kListedTileRows) {
+    int left_count           = 0;
+    int right_count          = 0;
+    const int warp_row_start = warp * kListedRowsPerWarp;
+    for (int base = 0; base < kListedRowsPerWarp; base += WarpSize) {
+      const int in_tile         = warp_row_start + base + lane;
+      const IdxT row            = tile + in_tile;
+      const bool valid          = row < rows;
+      const uint32_t label      = valid ? static_cast<uint32_t>(labels[row]) : 0;
+      const bool left           = valid && label == first_key;
+      const bool right          = valid && label == first_key + 1;
+      const uint32_t left_mask  = __ballot_sync(0xffffffffu, left);
+      const uint32_t right_mask = __ballot_sync(0xffffffffu, right);
+      if (left) {
+        lists[warp][left_count + __popc(left_mask & prior_lanes)] = static_cast<uint16_t>(in_tile);
+      }
+      if (right) {
+        const int position = right_count + __popc(right_mask & prior_lanes);
+        lists[warp][kListedRowsPerWarp - 1 - position] = static_cast<uint16_t>(in_tile);
+      }
+      left_count += __popc(left_mask);
+      right_count += __popc(right_mask);
+    }
+    if (lane == 0) {
+      counts[warp][0] = left_count;
+      counts[warp][1] = right_count;
+    }
+    __syncthreads();
+
+    if (key < keys) {
+      // List stripes and increasing ranks fix the arithmetic order even if a
+      // tile is entirely one key. Subwarps gather concurrently from compact lists.
+      for (int input_warp = row_warp; input_warp < kShortGroupedWarps;
+           input_warp += kShortGroupedWarpsPerKey) {
+        const int count = counts[input_warp][key_slot];
+        any_match |= count != 0;
+        for (int position = row_group; position < count; position += row_groups * kListedAhead) {
+          float values[kListedAhead][kShortGroupedVector];
+          bool has_row[kListedAhead];
+#pragma unroll
+          for (int u = 0; u < kListedAhead; ++u) {
+            const int rank = position + u * row_groups;
+            has_row[u]     = rank < count;
+            if (!has_row[u]) { continue; }
+            const int slot   = key_slot == 0 ? rank : kListedRowsPerWarp - 1 - rank;
+            const IdxT row   = tile + lists[input_warp][slot];
+            const IdxT index = row * ld + column;
+            if constexpr (Vectorized) {
+              rrbk_load<kShortGroupedVector>(data, index, column < columns, values[u]);
+            } else {
+#pragma unroll
+              for (int c = 0; c < kShortGroupedVector; ++c) {
+                values[u][c] = column + c < columns ? static_cast<float>(data[index + c]) : 0.0f;
+              }
+            }
+          }
+#pragma unroll
+          for (int u = 0; u < kListedAhead; ++u) {
+            if (!has_row[u]) { continue; }
+#pragma unroll
+            for (int c = 0; c < kShortGroupedVector; ++c) {
+              acc[u % 2][c] = __fadd_rn(acc[u % 2][c], values[u][c]);
+            }
+          }
+        }
+      }
+    }
+    // No warp may overwrite the shared lists until every subgroup is done.
+    if (tile + kListedTileRows < rows) { __syncthreads(); }
+  }
+
+#pragma unroll
+  for (int c = 0; c < kShortGroupedVector; ++c) {
+    float total = __fadd_rn(acc[0][c], acc[1][c]);
+#pragma unroll
+    for (int delta = WarpSize / 2; delta >= ColumnLanes; delta /= 2) {
+      total = __fadd_rn(total, __shfl_down_sync(0xffffffffu, total, delta));
+    }
+    if (row_group == 0) { warp_sums[warp][c][col_lane] = total; }
+  }
+  if (lane == 0) { warp_present[warp] = any_match; }
+  __syncthreads();
+  if (key >= keys || row_warp != 0 || row_group != 0) { return; }
+  const int first = key_slot * kShortGroupedWarpsPerKey;
+  if (!(warp_present[first] || warp_present[first + 1] || warp_present[first + 2] ||
+        warp_present[first + 3])) {
+    return;
+  }
+#pragma unroll
+  for (int c = 0; c < kShortGroupedVector; ++c) {
+    if (column + c < columns) {
+      const float a = __fadd_rn(warp_sums[first][c][col_lane], warp_sums[first + 1][c][col_lane]);
+      const float b =
+        __fadd_rn(warp_sums[first + 2][c][col_lane], warp_sums[first + 3][c][col_lane]);
+      const IdxT out = key * columns + column + c;
+      sums[out]      = __fadd_rn(sums[out], __fadd_rn(a, b));
+    }
+  }
+}
+
 template <typename DataIteratorT, typename KeysIteratorT, typename WeightT, typename SumsT, typename IdxT>
 bool rrbk_try_short_grouped(DataIteratorT data,
                             IdxT ld,
@@ -1829,7 +1967,35 @@ bool rrbk_try_short_grouped(DataIteratorT data,
                           words,
                           sums);
     };
+    auto launch_listed = [&](auto lanes, auto aligned) {
+      constexpr int column_lanes = decltype(lanes)::value;
+      constexpr int tile         = column_lanes * kShortGroupedVector;
+      raft::launch_kernel({stream, 0, dry_run},
+                          dim3(static_cast<uint32_t>(ceildiv<IdxT>(columns, tile)),
+                               static_cast<uint32_t>(ceildiv<IdxT>(keys, 2))),
+                          dim3(kShortGroupedThreads),
+                          rrbk_short_listed_kernel<column_lanes,
+                                                   decltype(aligned)::value,
+                                                   DataIteratorT,
+                                                   KeysIteratorT,
+                                                   IdxT>,
+                          data,
+                          ld,
+                          labels,
+                          rows,
+                          columns,
+                          keys,
+                          sums);
+    };
     auto dispatch = [&](auto aligned) {
+      if (weights == nullptr && columns <= 1024) {
+        if (columns <= 256) {
+          launch_listed(std::integral_constant<int, 8>{}, aligned);
+        } else {
+          launch_listed(std::integral_constant<int, 16>{}, aligned);
+        }
+        return;
+      }
       if (columns <= 256) {
         launch(std::integral_constant<int, 8>{}, std::integral_constant<int, 1>{}, aligned);
       } else if (columns <= 1024) {

@@ -622,6 +622,54 @@ void check_narrow_bucket_edges()
 TEST(ReduceRowsByKey, NarrowFP32BucketEdges) { check_narrow_bucket_edges<float>(); }
 TEST(ReduceRowsByKey, NarrowFP64BucketEdges) { check_narrow_bucket_edges<double>(); }
 
+TEST(ReduceRowsByKey, ShortGroupedRowsPreserveEmptyKeysAcrossTiles)
+{
+  raft::resources handle;
+  auto stream             = resource::get_cuda_stream(handle);
+  constexpr int rows      = 4103;
+  constexpr int key_count = 17;
+  std::vector<int> labels(rows, 1);
+  for (int row = 4096; row < rows; ++row) {
+    labels[row] = (row & 1) ? 0 : key_count - 1;
+  }
+  rmm::device_uvector<int> device_labels(rows, stream);
+  raft::update_device(device_labels.data(), labels.data(), labels.size(), stream);
+  for (const auto [columns, stride] : {std::pair{128, 128}, std::pair{129, 131}}) {
+    std::vector<float> input(rows * stride, std::numeric_limits<float>::quiet_NaN());
+    std::vector<float> initial(key_count * columns, -0.0f);
+    initial[0]    = 5.0f;
+    auto expected = initial;
+    for (int row = 0; row < rows; ++row) {
+      for (int col = 0; col < columns; ++col) {
+        const float value         = static_cast<float>((row + col) % 7 + 1);
+        input[row * stride + col] = value;
+        expected[labels[row] * columns + col] += value;
+      }
+    }
+    rmm::device_uvector<float> data(input.size(), stream), sums(initial.size(), stream);
+    raft::update_device(data.data(), input.data(), input.size(), stream);
+    std::vector<float> actual(initial.size());
+    for (int repeat = 0; repeat < 3; ++repeat) {
+      raft::update_device(sums.data(), initial.data(), initial.size(), stream);
+      detail::reduce_rows_by_key(data.data(),
+                                 stride,
+                                 device_labels.data(),
+                                 static_cast<const float*>(nullptr),
+                                 static_cast<char*>(nullptr),
+                                 rows,
+                                 columns,
+                                 key_count,
+                                 sums.data(),
+                                 stream.get(),
+                                 false);
+      raft::update_host(actual.data(), sums.data(), actual.size(), stream);
+      resource::sync_stream(handle);
+      ASSERT_EQ(std::memcmp(expected.data(), actual.data(), actual.size() * sizeof(float)), 0)
+        << "columns=" << columns << " stride=" << stride;
+    }
+  }
+}
+
 TEST(ReduceRowsByKey, FourColumnExactRoundingAcrossInputLayouts)
 {
   constexpr int columns = 4;
