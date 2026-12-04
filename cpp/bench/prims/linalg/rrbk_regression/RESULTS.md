@@ -33,6 +33,12 @@ The largest relative slowdown was weighted uniform FP32 at 10,000 keys and 4 col
 
 A separate GB300 verification ran five byte-for-byte comparisons at each of the 752 reduction shapes. All matched each other and the full-sweep fingerprints. Three complete fits also produced identical centroid arrays at all 25 training shapes on the GB300. [Direct reduction checks](results/gb300-2026-12-03/round4-bytewise-reductions.csv) · [Training fingerprints](results/gb300-2026-12-03/round4-training-repeatability.csv)
 
+## FP64 performance outside the review input lattice
+
+A separate GB300 experiment changed the distribution of input values while retaining one million rows, the same labels, and the same key and column counts. At 10,000 keys and four uniform columns, the fifth-sweep additive kernel took 31.4 µs on the fixed lattice and 10.67 ms on full-mantissa binary64 inputs. The fourth-sweep kernel with the overflow repair took 131.9 µs on full-mantissa inputs. Indexed replay reduced the full-mantissa time to 300.3 µs. Its unconditional index storage also costs time on the original lattice. The ordinary additive path remains an experiment. [Heatmaps across four input families](results/gb300-2026-12-03/fp64-input-families.png)
+
+Every measured fork variant matched the independently rounded full-array oracle on every one of its 32 shapes. The oracle checks all output bits. The timings distinguish performance changes between arithmetic paths that produce the same values. [Medians and numerical checks](results/gb300-2026-12-03/fp64-input-families.csv) · [Raw native timings, source and independent oracle](results/gb300-2026-12-03/fp64-input-families.zip)
+
 ## Exact CPU reference for 576 reduction shapes
 
 A CPU implementation accumulates the seeded products in signed 128-bit integers and rounds once to the output type. It covers every output in all 512 cuML shapes and in 64 cuVS shapes at 1,000 and 10,000 keys with 1, 4, 16 and 64 columns. It computes separate references for rounding each product before summing and for summing the exact products. These choices differ in at least one output cell for all 32 weighted cuVS shapes and 248 of 256 weighted cuML shapes. [Rebuildable CPU oracle and test fixtures](results/gb300-2026-12-03/cpu-exact-reference.zip)
@@ -89,6 +95,10 @@ Six additional rounds tested all six run orders of upstream, the core kernels, a
 | 100,000 | 768 | 1.059× | 0/6 | 0.994× | 0/6 |
 | 100,000 | 1,536 | 1.089× | 2/6 | 0.936× | 0/6 |
 | 100,000 | 3,072 | 1.092× | 0/6 | 0.988× | 0/6 |
+
+### Promoted wide-feature kernel on all 25 fits
+
+The production wide-feature kernel in `49ae71f8` met the 10% limit in **25/25 complete balanced fits** on the GB300. The closest case was 10,000 clusters and 128 features at 255.9 ms versus 241.1 ms upstream (1.061×). The run rotated upstream, the initial wide prototype and the production revision, measuring five fits per build at each shape. All 63 reduction tests also passed on the GB300, including the finite-overflow and wide-label tests. [Heatmap against both review GPUs](results/gb300-2026-12-03/verified-wide-training.png) · [Medians](results/gb300-2026-12-03/verified-wide-training-medians.csv) · [375 fit timings](results/gb300-2026-12-03/verified-wide-training-timings.csv.gz) · [Unit test log](results/gb300-2026-12-03/verified-wide-native-tests.log)
 
 ## First differing cluster assignments
 
