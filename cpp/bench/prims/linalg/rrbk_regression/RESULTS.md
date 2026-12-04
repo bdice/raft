@@ -15,6 +15,8 @@ SPDX-License-Identifier: Apache-2.0
 | [cuVS reductions](results/gb300-2026-12-03/round16-bounded-recheck-cuvs.png) | 220/240 | 3.925× | [Ada, GB10 and GB300](results/gb300-2026-12-03/round16-bounded-recheck-cuvs-history.png) |
 | [Balanced k-means fits](results/gb300-2026-12-03/round16-bounded-recheck-training.png) | 25/25 | 1.069× | [H100, B100 and GB300](results/gb300-2026-12-03/round16-bounded-recheck-training.png) |
 
+The reviewed PR met the limit in 333/777 cases on GB300. The fork brought 424 previously failing cases within the limit. Of the cases that passed on the reviewed PR, 0 exceeded the limit on the fork. The historical reduction grids used earlier revision pins on RTX 6000 Ada and GB10. [Published and measured gate counts](results/gb300-2026-12-03/round16-bounded-gate-overview.png)
+
 The largest remaining slowdown was the weighted uniform FP32 cuvs case with 10,000 keys and 16 columns. The branch took 107.02 µs versus 27.26 µs upstream. All remaining misses used uniform cuVS labels. [All medians and sample counts](results/gb300-2026-12-03/round16-bounded-recheck-all-medians.csv) · [Reviewed PR and fork on the same GB300](results/gb300-2026-12-03/round16-bounded-recheck-cuvs-reviewed-focus.png)
 
 At one million rows and 10,000 uniform keys, weighted FP32 reductions had the following medians. Times are in µs per complete call.

@@ -5,6 +5,8 @@ SPDX-License-Identifier: Apache-2.0
 
 # RAFT #3208 performance and numerical checks
 
+The GB300 report includes heatmaps for all three grids, the independently measured FP32 and FP64 changes, and the numerical checks behind the current branch. [GB300 results and heatmaps](RESULTS.md#current-raft-branch-on-gb300) · [Independent measurements of proposals 2 and 3](RESULTS.md#independent-gb300-measurements-of-proposals-2-and-3)
+
 The two reduction grids reproduce the shapes in the [kernel benchmark comment](https://github.com/NVIDIA/raft/pull/3208#issuecomment-6833069943). They call the RAFT detail API directly. The separate training grid calls the cuVS FP32 balanced k-means fit described in the [review](https://github.com/NVIDIA/raft/pull/3208#pullrequestreview-6097244639).
 
 | Grid | Keys or clusters | Columns or features | Cases |
