@@ -2068,7 +2068,7 @@ TEST(ReduceRowsByKey, FP32C64ReplaysCancellationAcrossKeyBoundaries)
   std::vector<uint32_t> expected(keys * columns, 0u);
   int first = 0;
   int key   = 1;
-  for (int degree : {4'095, 4'096, 4'097}) {
+  for (int degree : {1'023, 1'024, 1'025, 4'095, 4'096, 4'097}) {
     std::fill_n(labels.begin() + first, degree, key);
     const int last = first + degree - 1;
     // A subnormal must survive cancellation across row tiles. Another one
