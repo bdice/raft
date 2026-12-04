@@ -128,11 +128,25 @@ DI void rrbk_compact_finish_cell(unsigned i,
   sums[i] = rrbk_compact_finish_raw(raw, flags, previous, plan);
 }
 
+// A finish functor owns the clean-cell accumulator layout and the initial
+// value used on replay. The null policy leaves the separate finish in charge.
 struct rrbk_compact_reset_data {
   const unsigned long long* words;
   const rrbk_compact_node* cold;
   unsigned replicas;
   int low_exponent;
+
+  DI static float initial(const float*, unsigned) { return 0.0f; }
+
+  DI void operator()(
+    unsigned i, unsigned cells, unsigned head, rrbk_bins_plan plan, float* sums) const
+  {
+    unsigned long long total = 0;
+    for (unsigned r = 0; r < replicas; ++r) {
+      total += words[r * cells + i];
+    }
+    rrbk_compact_finish_cell(i, total, head, cold, low_exponent, plan, sums, initial(sums, i));
+  }
 };
 
 // Overflowed lists are discarded in their entirety. One fixed CTA examines
@@ -145,7 +159,7 @@ template <int Cols,
           typename Weight,
           typename I,
           unsigned BandKeys = 64,
-          class ResetData   = std::nullptr_t>
+          class Finish      = std::nullptr_t>
 RAFT_KERNEL rrbk_compact_overflow_kernel(DataIt data,
                                          I stride,
                                          KeyIt keys,
@@ -155,7 +169,7 @@ RAFT_KERNEL rrbk_compact_overflow_kernel(DataIt data,
                                          const unsigned* heads,
                                          rrbk_bins_plan plan,
                                          float* sums,
-                                         ResetData reset_data)
+                                         Finish finish)
 {
   constexpr unsigned locals   = Cols * BandKeys;
   const unsigned key_begin    = blockIdx.x * BandKeys;
@@ -163,18 +177,12 @@ RAFT_KERNEL rrbk_compact_overflow_kernel(DataIt data,
   const unsigned limit        = min(locals, (key_count - key_begin) * Cols);
   const unsigned t            = threadIdx.x;
   __shared__ unsigned flags[locals];
-  const bool overflow = t < limit && (heads[output_begin + t] & kCompactOverflow) != 0;
+  const unsigned out  = output_begin + t;
+  const unsigned head = t < limit ? heads[out] : 0;
+  const bool overflow = (head & kCompactOverflow) != 0;
   if (t < locals) { flags[t] = overflow; }
-  if constexpr (!std::is_same_v<ResetData, std::nullptr_t>) {
-    if (t < limit && !overflow) {
-      const unsigned out       = output_begin + t;
-      unsigned long long value = 0;
-      for (unsigned r = 0; r < reset_data.replicas; ++r) {
-        value += reset_data.words[r * key_count * Cols + out];
-      }
-      rrbk_compact_finish_cell(
-        out, value, heads[out], reset_data.cold, reset_data.low_exponent, plan, sums, 0.0f);
-    }
+  if constexpr (!std::is_same_v<Finish, std::nullptr_t>) {
+    if (t < limit && !overflow) { finish(out, key_count * Cols, head, plan, sums); }
   }
   if (__syncthreads_or(overflow) == 0) { return; }
 
@@ -210,9 +218,12 @@ RAFT_KERNEL rrbk_compact_overflow_kernel(DataIt data,
   const auto second   = bins[plane + last];
   raw[plan.nbins - 1] = static_cast<unsigned long long>((static_cast<long long>(first) >> 3) +
                                                         (static_cast<long long>(second) >> 3));
-  const unsigned out  = output_begin + t;
-  float previous      = 0.0f;
-  if constexpr (std::is_same_v<ResetData, std::nullptr_t>) { previous = sums[out]; }
+  float previous;
+  if constexpr (std::is_same_v<Finish, std::nullptr_t>) {
+    previous = sums[out];
+  } else {
+    previous = finish.initial(sums, out);
+  }
   sums[out] = rrbk_compact_finish_raw(raw, (first | second) & 7u, previous, plan);
 }
 

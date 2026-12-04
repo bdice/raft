@@ -3638,7 +3638,8 @@ template <typename DataIteratorT,
           typename WeightT,
           typename SumsT,
           typename IdxT,
-          typename Workspace = rrbk_no_caller_workspace>
+          typename Workspace   = rrbk_no_caller_workspace,
+          bool TryHotDirectory = true>
 void sum_rows_by_keyrowmajor(DataIteratorT d_A,
                              IdxT lda,
                              KeysIteratorT d_keys,
@@ -3648,7 +3649,9 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
                              IdxT nkeys,
                              SumsT* d_sums,
                              cudaStream_t st,
-                             bool dry_run, bool reset_sums, Workspace workspace = {})
+                             bool dry_run,
+                             bool reset_sums,
+                             Workspace workspace = {})
 {
   if (nrows <= 0 || ncols <= 0 || nkeys <= 0) { return; }
   RAFT_EXPECTS(static_cast<uint64_t>(nkeys) <= std::numeric_limits<uint32_t>::max(),
@@ -3689,9 +3692,11 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
   if constexpr (std::is_same_v<SumsT, float>) {
     if constexpr (std::is_same_v<DataIteratorT, const float*> ||
                   std::is_same_v<DataIteratorT, float*>) {
-      if (rrbk_compact_hotdir::try_reduce(
-            d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run, reset_sums)) {
-        return;
+      if (TryHotDirectory || k < rrbk_compact_hotdir::dense_min_keys) {
+        if (rrbk_compact_hotdir::try_reduce(
+              d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run, reset_sums)) {
+          return;
+        }
       }
       if (rrbk_fp_two_plane::try_reduce(
             d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run, reset_sums, workspace)) {
@@ -3852,6 +3857,13 @@ void reduce_rows_by_key(const DataIteratorT d_A,
   if constexpr (std::is_same_v<SumsT, float> && (std::is_same_v<DataIteratorT, const float*> ||
                                                  std::is_same_v<DataIteratorT, float*>)) {
     const int64_t m = nrows, n = ncols, k = nkeys, ld = lda;
+    // The directory writes all output cells, including empty cells and exact replay.
+    // A refusal leaves the output untouched. Do not repeat its allocations below.
+    if (n == 16 && k >= rrbk_compact_hotdir::dense_min_keys &&
+        rrbk_compact_hotdir::try_reduce<true>(
+          d_A, ld, d_keys, d_weights, m, n, k, d_sums, stream, dry_run, reset_sums)) {
+      return;
+    }
     if (reset_sums && m >= 262144 && m <= (1 << 20) && k >= 768 && k <= 10000 &&
         ((n == 4 && k < 8192) || (n == 1 && k >= 8192)) && ld >= n &&
         ld <= (INT64_MAX / int64_t{sizeof(float)} - n) / m) {
@@ -3871,8 +3883,19 @@ void reduce_rows_by_key(const DataIteratorT d_A,
   }
 
   (void)d_keys_char;
-  sum_rows_by_keyrowmajor(
-    d_A, lda, d_keys, d_weights, nrows, ncols, nkeys, d_sums, stream, dry_run, reset_sums, workspace);
+  sum_rows_by_keyrowmajor<DataIteratorT, KeysIteratorT, WeightT, SumsT, IdxT, Workspace, false>(
+    d_A,
+    lda,
+    d_keys,
+    d_weights,
+    nrows,
+    ncols,
+    nkeys,
+    d_sums,
+    stream,
+    dry_run,
+    reset_sums,
+    workspace);
 }
 
 /**

@@ -26,6 +26,7 @@ constexpr unsigned min_hits = 4;
 constexpr unsigned threads  = 256;
 constexpr unsigned min_keys = 768;
 constexpr unsigned max_keys = 12288;
+constexpr unsigned dense_min_keys = 8192;
 constexpr unsigned max_rows = 1u << 20;
 constexpr int low_exponent  = 109;  // The smallest normal binade on q41.
 
@@ -67,7 +68,36 @@ RAFT_KERNEL select(
   if (tid == 0) { tags[buckets] = full_replicas ? (concentrated ? replicas : 2u) : 0u; }
 }
 
-template <bool Weighted, typename KeyIt, typename Weight>
+template <class KeyIt>
+RAFT_KERNEL initialize_dense(KeyIt keys,
+                             unsigned rows,
+                             unsigned key_count,
+                             unsigned cells,
+                             unsigned* tags,
+                             unsigned long long* base,
+                             unsigned* heads)
+{
+  // Every block runs the same probe, so the number of planes it clears
+  // agrees with the value published by block zero, without a grid barrier.
+  const unsigned t      = threadIdx.x;
+  const unsigned row    = ((2 * t + 1) * rows) / (2 * threads);
+  const auto raw        = static_cast<uint64_t>(keys[row]);
+  const unsigned key    = raw < key_count ? static_cast<unsigned>(raw) : key_count;
+  const unsigned peers  = __match_any_sync(0xffffffffu, key);
+  const int repeated    = __syncthreads_count(key != key_count && __popc(peers) >= 3);
+  const unsigned planes = repeated >= 8 ? replicas : 2u;
+  if (blockIdx.x == 0 && t == 0) { tags[buckets] = planes; }
+
+  const unsigned step = blockDim.x * gridDim.x;
+  for (unsigned i = blockIdx.x * blockDim.x + t; i < planes * cells; i += step) {
+    base[i] = 0;
+  }
+  for (unsigned i = blockIdx.x * blockDim.x + t; i <= cells; i += step) {
+    heads[i] = 0;
+  }
+}
+
+template <bool Weighted, bool DenseLinear, typename KeyIt, typename Weight>
 RAFT_KERNEL scatter(const float* data,
                     int64_t stride,
                     KeyIt keys,
@@ -100,15 +130,16 @@ RAFT_KERNEL scatter(const float* data,
       keys_group[g]      = key;
       cells[g]           = key * columns + col;
       slots[g]           = bucket(key);
-      planes[g]          = dense ? (row / 2) & (dense - 1) : row & (replicas - 1);
-      const float x      = valid ? data[static_cast<int64_t>(row) * stride + col] : 0.0f;
+      planes[g]          = (DenseLinear || dense) ? (row / 2) & (dense - 1) : row & (replicas - 1);
+      const float x =
+        valid ? (DenseLinear ? data[i] : data[static_cast<int64_t>(row) * stride + col]) : 0.0f;
       products[g]        = Weighted && valid ? __fmul_rn(x, static_cast<float>(weights[row])) : x;
     }
 #pragma unroll
     for (unsigned g = 0; g < groups; ++g) {
       const auto key = keys_group[g], slot = slots[g], cell = cells[g];
       const auto col      = cell % columns;
-      auto* target        = dense ? base + planes[g] * key_count * columns + cell
+      auto* target        = (DenseLinear || dense) ? base + planes[g] * key_count * columns + cell
                             : tags[slot] == key ? hot + (slot * replicas + planes[g]) * columns + col
                                                 : base + cell;
       const float product = products[g];
@@ -134,40 +165,74 @@ RAFT_KERNEL scatter(const float* data,
   }
 }
 
-RAFT_KERNEL finish(const unsigned long long* base,
-                   const unsigned long long* hot,
-                   const unsigned* heads,
-                   const unsigned* tags,
-                   const rrbk_compact_node* cold,
-                   unsigned cells,
-                   rrbk_bins_plan plan,
-                   float* sums)
+RAFT_KERNEL clear_active(unsigned long long* words,
+                         unsigned* heads,
+                         const unsigned* tags,
+                         unsigned cells)
+{
+  // select publishes the layout first. Scatter and finish can only read
+  // these planes. Clear the list heads and their adjacent slot counter.
+  const unsigned dense  = tags[buckets];
+  const unsigned active = dense ? dense * cells : cells + buckets * replicas * columns;
+  const unsigned step   = gridDim.x * blockDim.x;
+  for (unsigned i = blockIdx.x * blockDim.x + threadIdx.x; i < active; i += step) {
+    words[i] = 0;
+  }
+  for (unsigned i = blockIdx.x * blockDim.x + threadIdx.x; i <= cells; i += step) {
+    heads[i] = 0;
+  }
+}
+
+template <bool Overwrite>
+struct directory_finish {
+  const unsigned long long* base;
+  const unsigned long long* hot;
+  const unsigned* tags;
+  const rrbk_compact_node* cold;
+
+  DI static float initial(const float* sums, unsigned i)
+  {
+    if constexpr (Overwrite) { return 0.0f; }
+    return sums[i];
+  }
+
+  DI void operator()(
+    unsigned i, unsigned cells, unsigned head, rrbk_bins_plan plan, float* sums) const
+  {
+    const unsigned key       = i / columns;
+    const unsigned slot      = bucket(key);
+    unsigned long long total = 0;
+    const unsigned dense     = tags[buckets];
+    if (dense) {
+      for (unsigned r = 0; r < dense; ++r) {
+        total += base[r * cells + i];
+      }
+    } else if (tags[slot] == key) {
+      const auto* from = hot + slot * replicas * columns + i % columns;
+#pragma unroll
+      for (unsigned r = 0; r < replicas; ++r) {
+        total += from[r * columns];
+      }
+    } else {
+      total = base[i];
+    }
+    rrbk_compact_finish_cell(i, total, head, cold, low_exponent, plan, sums, initial(sums, i));
+  }
+};
+
+RAFT_KERNEL finish_directory(directory_finish<false> finish,
+                             const unsigned* heads,
+                             unsigned cells,
+                             rrbk_bins_plan plan,
+                             float* sums)
 {
   const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
   if (i >= cells) { return; }
   const unsigned head = heads[i];
-  if (head & kCompactOverflow) { return; }
-  const unsigned key       = i / columns;
-  const unsigned slot      = bucket(key);
-  unsigned long long total = 0;
-  const unsigned dense     = tags[buckets];
-  if (dense) {
-    for (unsigned r = 0; r < dense; ++r) {
-      total += base[r * cells + i];
-    }
-  } else if (tags[slot] == key) {
-    const auto* from = hot + slot * replicas * columns + i % columns;
-#pragma unroll
-    for (unsigned r = 0; r < replicas; ++r) {
-      total += from[r * columns];
-    }
-  } else {
-    total = base[i];
-  }
-  rrbk_compact_finish_cell(i, total, head, cold, low_exponent, plan, sums, sums[i]);
+  if ((head & kCompactOverflow) == 0) { finish(i, cells, head, plan, sums); }
 }
 
-template <typename KeyIt, typename Weight>
+template <bool Overwrite = false, typename KeyIt, typename Weight>
 bool try_reduce(const float* data,
                 int64_t stride,
                 KeyIt keys,
@@ -188,7 +253,7 @@ bool try_reduce(const float* data,
   }
   const auto n = static_cast<unsigned>(rows), k = static_cast<unsigned>(keys_count);
   const unsigned cells         = k * columns;
-  bool full_replicas           = k >= 8192;
+  bool full_replicas           = k >= dense_min_keys;
   std::size_t word_count = 0, metadata = 0;
   const std::size_t tags_size = (buckets + 1) * sizeof(unsigned);
   std::optional<rrbk_scratch_buffer> scratch;
@@ -217,16 +282,41 @@ bool try_reduce(const float* data,
   auto* count = heads + cells;
   auto* tags  = count + 1;
   auto* cold  = reinterpret_cast<rrbk_compact_node*>(tags + buckets + 1);
-  RAFT_CUDA_TRY(cudaMemsetAsync(base, 0, metadata, stream));
-  raft::launch_kernel(
-    stream, dim3(1), dim3(threads), select<KeyIt>, keys, n, k, full_replicas, tags);
+  if (Overwrite && full_replicas) {
+    raft::launch_kernel(stream,
+                        dim3(256),
+                        dim3(threads),
+                        initialize_dense<KeyIt>,
+                        keys,
+                        n,
+                        k,
+                        cells,
+                        tags,
+                        base,
+                        heads);
+  } else {
+    // Internal callers and smaller public C16 retain the original initialization.
+    if constexpr (!Overwrite) { RAFT_CUDA_TRY(cudaMemsetAsync(base, 0, metadata, stream)); }
+    raft::launch_kernel(
+      stream, dim3(1), dim3(threads), select<KeyIt>, keys, n, k, full_replicas, tags);
+    if constexpr (Overwrite) {
+      raft::launch_kernel(stream,
+                          dim3(512),
+                          dim3(threads),
+                          clear_active,
+                          base,
+                          heads,
+                          static_cast<const unsigned*>(tags),
+                          cells);
+    }
+  }
 
   const auto blocks = std::min(8192u, ceildiv(n * columns, unsigned{threads}));
-  auto launch       = [&]<bool Weighted>() {
+  auto launch       = [&]<bool Weighted, bool DenseLinear>() {
     raft::launch_kernel(stream,
                         dim3(blocks),
                         dim3(threads),
-                        scatter<Weighted, KeyIt, Weight>,
+                        scatter<Weighted, DenseLinear, KeyIt, Weight>,
                         data,
                         stride,
                         keys,
@@ -240,43 +330,61 @@ bool try_reduce(const float* data,
                         count,
                         cold);
   };
-  if (weights != nullptr) {
-    launch.template operator()<true>();
+  if (Overwrite && full_replicas && stride == columns) {
+    if (weights != nullptr) {
+      launch.template operator()<true, true>();
+    } else {
+      launch.template operator()<false, true>();
+    }
   } else {
-    launch.template operator()<false>();
+    if (weights != nullptr) {
+      launch.template operator()<true, false>();
+    } else {
+      launch.template operator()<false, false>();
+    }
   }
 
-  const auto plan   = rrbk_make_bins_plan(rows);
-  const auto cheads = static_cast<const unsigned*>(heads);
-  raft::launch_kernel(stream,
-                      dim3(ceildiv(cells, unsigned{threads})),
-                      dim3(threads),
-                      finish,
-                      static_cast<const unsigned long long*>(base),
-                      static_cast<const unsigned long long*>(hot),
-                      cheads,
-                      static_cast<const unsigned*>(tags),
-                      static_cast<const rrbk_compact_node*>(cold),
-                      cells,
-                      plan,
-                      sums);
+  const auto plan              = rrbk_make_bins_plan(rows);
   constexpr unsigned band_keys = 16;
   const auto shared            = 2 * columns * band_keys * plan.nbins * sizeof(unsigned long long);
-  raft::launch_kernel(
-    {stream, shared, false},
-    dim3(ceildiv(k, unsigned{band_keys})),
-    dim3(threads),
-    rrbk_compact_overflow_kernel<columns, const float*, KeyIt, Weight, int64_t, band_keys>,
-    data,
-    stride,
-    keys,
-    weights,
-    rows,
-    k,
-    cheads,
-    plan,
-    sums,
-    nullptr);
+  const auto cheads = static_cast<const unsigned*>(heads);
+  const directory_finish<Overwrite> finish{base, hot, tags, cold};
+  auto launch_finish = [&]<class Finish>(Finish operation) {
+    raft::launch_kernel({stream, shared, false},
+                        dim3(ceildiv(k, band_keys)),
+                        dim3(threads),
+                        rrbk_compact_overflow_kernel<columns,
+                                                     const float*,
+                                                     KeyIt,
+                                                     Weight,
+                                                     int64_t,
+                                                     band_keys,
+                                                     Finish>,
+                        data,
+                        stride,
+                        keys,
+                        weights,
+                        rows,
+                        k,
+                        cheads,
+                        plan,
+                        sums,
+                        operation);
+  };
+  if constexpr (Overwrite) {
+    launch_finish(finish);
+  } else {
+    raft::launch_kernel(stream,
+                        dim3(ceildiv(cells, threads)),
+                        dim3(threads),
+                        finish_directory,
+                        finish,
+                        cheads,
+                        cells,
+                        plan,
+                        sums);
+    launch_finish(nullptr);
+  }
   return true;
 }
 

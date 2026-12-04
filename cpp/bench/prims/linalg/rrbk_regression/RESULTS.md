@@ -5,6 +5,21 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Isolated FP32 16-column change
+
+**754/777 cases met the 10% upstream limit.** This RAFT-only change combines sampling and initialization for 16-column FP32 reductions with 8,192 to 12,288 keys. All timings use the original allocator-backed API. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round13-c16-isolate-medians.csv) · [All timings](results/gb300-2026-12-03/round13-c16-isolate-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round13-c16-isolate-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round13-c16-isolate-cuml.png) | 511/512 | 0.720× | 1.110× | [Ada and GB10](results/gb300-2026-12-03/round13-c16-isolate-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round13-c16-isolate-cuvs.png) | 219/240 | 0.714× | 4.121× | [Ada and GB10](results/gb300-2026-12-03/round13-c16-isolate-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round13-c16-isolate-training.png) | 24/25 | 0.904× | 1.105× | [B100 and H100](results/gb300-2026-12-03/round13-c16-isolate-training.png) |
+
+The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 108.9 µs versus 26.4 µs upstream.
+
+<!-- c16-isolate-paired -->
+Four order-balanced rounds compared the FP32 trial with the preceding build and upstream. At 10,000 uniform keys, the unweighted medians were 99.09, 134.11 and 25.20 µs, respectively. Weighted medians were 91.89, 147.01 and 27.26 µs. All 26 modular allocation, dry-run and output-overwrite checks produced identical results on GB300 and Ada. On Ada, all 20 output arrays also matched the preceding build byte for byte. [Pilot timings, source and numerical checks](results/gb300-2026-12-03/round13-c16-isolate-checks.zip)
+
 ## Twelfth full sweep
 
 **755/777 cases met the 10% upstream limit.** This build combines FP32 reset and finalization for eligible one- and four-column reductions, prefetches 16-column updates and uses an integer accuracy certificate for FP64 at one column. All timings use the original allocator-backed API. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round12-medians.csv) · [All timings](results/gb300-2026-12-03/round12-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round12-build.zip)
