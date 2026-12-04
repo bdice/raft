@@ -3864,6 +3864,11 @@ void reduce_rows_by_key(const DataIteratorT d_A,
           d_A, ld, d_keys, d_weights, m, n, k, d_sums, stream, dry_run, reset_sums)) {
       return;
     }
+    if (n == 4 && k >= 8192 &&
+        rrbk_fp_two_plane::try_sampled(
+          d_A, ld, d_keys, d_weights, m, n, k, d_sums, stream, dry_run, reset_sums, workspace)) {
+      return;
+    }
     if (reset_sums && m >= 262144 && m <= (1 << 20) && k >= 768 && k <= 10000 &&
         ((n == 4 && k < 8192) || (n == 1 && k >= 8192)) && ld >= n &&
         ld <= (INT64_MAX / int64_t{sizeof(float)} - n) / m) {

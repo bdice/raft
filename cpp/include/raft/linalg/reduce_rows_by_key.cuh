@@ -158,7 +158,9 @@ std::size_t reduce_rows_by_key_workspace_size(std::int64_t lda,
         !detail::rrbk_make_priv_plan<float>(nrows, ncols, nkeys).ok) {
       bytes = detail::rrbk_plan_compact_scratch(nkeys, nkeys).bytes();
     } else {
-      bytes = detail::rrbk_fp_two_plane::make_workspace_plan(lda, nrows, ncols, nkeys, reset_sums).bytes;
+      const auto plan =
+        detail::rrbk_fp_two_plane::make_workspace_plan(lda, nrows, ncols, nkeys, reset_sums);
+      bytes = plan.sampled_bytes ? plan.sampled_bytes : plan.bytes;
     }
   } else if constexpr (std::is_same_v<T, double>) {
     bytes =

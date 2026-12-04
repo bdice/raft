@@ -1532,6 +1532,67 @@ TEST(ReduceRowsByKey, FP64C1Q52DenseReplayMatchesCallerWorkspace)
   }
 }
 
+TEST(ReduceRowsByKey, FP32FourColumnSampledWorkspaceAndReplay)
+{
+  constexpr int rows = 262145, keys = 8192, columns = 4, stride = 5;
+  constexpr float tiny = std::numeric_limits<float>::denorm_min();
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle);
+  std::vector<int64_t> labels(rows, 11);
+  std::vector<float> input(rows * stride, 0.0f), weights(rows, 1.0f);
+  for (int row = 0; row < rows - 1; ++row) {
+    const float sign        = (row & 1) ? -1.0f : 1.0f;
+    input[row * stride]     = sign * 0.75f;
+    input[row * stride + 1] = sign * 0x1p-45f;
+    input[row * stride + 4] = std::numeric_limits<float>::infinity();
+  }
+  input[(rows - 1) * stride]     = 0.25f;
+  input[(rows - 1) * stride + 1] = 0x1p-45f;
+  weights[rows - 1]              = -0.5f;
+  input[2]                       = std::numeric_limits<float>::max();
+  input[stride + 2]              = -std::numeric_limits<float>::max();
+  input[2 * stride + 2]          = tiny;
+  input[3]                       = 1.0f;
+  input[stride + 3]              = 0x1p-24f;
+  input[2 * stride + 3]          = tiny;
+  // Preserve cancellation in the hot columns when ignoring the invalid labels.
+  labels[4] = labels[5] = (int64_t{1} << 32) + 11;
+  rmm::device_uvector<int64_t> device_keys(rows, stream);
+  rmm::device_uvector<float> data(input.size(), stream), weight(rows, stream),
+    sums(keys * columns, stream);
+  update_device(device_keys.data(), labels.data(), rows, stream);
+  update_device(data.data(), input.data(), input.size(), stream);
+  update_device(weight.data(), weights.data(), rows, stream);
+  const auto plan =
+    detail::rrbk_fp_two_plane::make_workspace_plan(stride, rows, columns, keys, true);
+  const auto bytes = reduce_rows_by_key_workspace_size<float>(stride, rows, columns, keys, true);
+  ASSERT_GT(bytes, plan.bytes + 7);
+  rmm::device_uvector<std::byte> scratch(bytes + 1, stream);
+  std::vector<float> actual(sums.size());
+  for (auto capacity : {bytes, plan.bytes + 7}) {
+    RAFT_CUDA_TRY(cudaMemsetAsync(sums.data(), 0xa5, sums.size() * sizeof(float), stream.get()));
+    reduce_rows_by_key_with_workspace(data.data(),
+                                      stride,
+                                      device_keys.data(),
+                                      weight.data(),
+                                      rows,
+                                      columns,
+                                      keys,
+                                      sums.data(),
+                                      stream.get(),
+                                      {scratch.data() + 1, capacity},
+                                      true);
+    update_host(actual.data(), sums.data(), actual.size(), stream);
+    resource::sync_stream(handle);
+    const float expected[] = {-0.125f, -0x1p-46f, tiny, 0x1.000002p0f};
+    for (unsigned i = 0; i < actual.size(); ++i) {
+      ASSERT_EQ(std::bit_cast<uint32_t>(actual[i]),
+                std::bit_cast<uint32_t>(i / columns == 11 ? expected[i % columns] : 0.0f))
+        << i;
+    }
+  }
+}
+
 TEST(ReduceRowsByKey, ReusesMisalignedWorkspaceAcrossCalls)
 {
   constexpr int rows = 262147, keys = 10000, columns = 1;
@@ -1624,8 +1685,8 @@ TEST(ReduceRowsByKey, CompactFusedResetOverwritesAllKeys)
   labels.back() = 5;
   rmm::device_uvector<int64_t> device_labels(rows, stream);
   update_device(device_labels.data(), labels.data(), rows, stream);
-  for (int cols : {1, 4}) {
-    const int keys = cols == 1 ? 10000 : 1000;
+  for (int cols : {1, 4, 16}) {
+    const int keys = cols == 4 ? 1000 : 10000;
     std::vector<float> matrix(rows * cols, 3.0f);
     // The populated key exceeds the list limit and replays subnormals. Key 5
     // has a single regular term. All other keys must be set to positive zero.

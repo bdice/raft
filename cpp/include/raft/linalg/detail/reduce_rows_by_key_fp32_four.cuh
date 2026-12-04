@@ -5,12 +5,12 @@
 
 #pragma once
 
-#include "reduce_rows_by_key_workspace.cuh"
-
 #include "reduce_rows_by_key_fp32_exact.cuh"
 #include "reduce_rows_by_key_fp32_resident.cuh"
+#include "reduce_rows_by_key_workspace.cuh"
 
 #include <rmm/device_buffer.hpp>
+#include <rmm/error.hpp>
 
 namespace raft::linalg::detail::rrbk_fp_two_plane {
 constexpr unsigned band_cells = 256;
@@ -78,7 +78,46 @@ DI float finish_planes(double primary, double residual)
   return __double2float_rn(odd);
 }
 
-template <bool Weighted, bool Routed, class KeyIt, class Weight>
+constexpr unsigned sampled_buckets = 256;
+constexpr unsigned sampled_planes  = 8;
+DI unsigned sampled_bucket(unsigned key) { return (key * 0x9e3779b1u) >> 24; }
+
+// A tag chooses storage only. Bounded q32 partials can be combined in any order.
+template <class KeyIt>
+RAFT_KERNEL initialize_sampled(KeyIt keys,
+                               unsigned rows,
+                               unsigned key_count,
+                               unsigned value_words,
+                               unsigned flag_words,
+                               double* values,
+                               unsigned* flags,
+                               unsigned* tags)
+{
+  const unsigned t = threadIdx.x;
+  if (blockIdx.x == 0) {
+    __shared__ unsigned first[sampled_buckets], sample[threads];
+    const unsigned row = ((2 * t + 1) * rows) / (2 * threads);
+    const auto label   = static_cast<uint64_t>(keys[row]);
+    const unsigned key = label < key_count ? static_cast<unsigned>(label) : key_count;
+    if (t < sampled_buckets) { first[t] = threads; }
+    sample[t] = key;
+    __syncthreads();
+    if (key < key_count) { atomicMin(first + sampled_bucket(key), t); }
+    const unsigned peers = __match_any_sync(0xffffffffu, key);
+    const int repeated   = __syncthreads_count(key < key_count && __popc(peers) >= 3);
+    if (t < sampled_buckets) { tags[t] = first[t] == threads ? key_count : sample[first[t]]; }
+    if (t == 0) { tags[sampled_buckets] = repeated >= 8; }
+  }
+  const unsigned start = blockIdx.x * threads + t, step = gridDim.x * threads;
+  for (unsigned i = start; i < value_words; i += step) {
+    values[i] = 0;
+  }
+  for (unsigned i = start; i < flag_words; i += step) {
+    flags[i] = 0;
+  }
+}
+
+template <bool Weighted, bool Routed, class KeyIt, class Weight, bool Sampled = false>
 RAFT_KERNEL scatter(const float* data,
                     int64_t stride,
                     KeyIt keys,
@@ -89,11 +128,13 @@ RAFT_KERNEL scatter(const float* data,
                     double* residual,
                     unsigned* flags,
                     float* output,
-                    const unsigned* route)
+                    const unsigned* route,
+                    double* hot = nullptr)
 {
-  if constexpr (Routed) {
+  if constexpr (Routed && !Sampled) {
     if ((*route & 1u) != 0) { return; }
   }
+  const bool skew = Sampled && route[sampled_buckets] != 0;
   for (unsigned i = blockIdx.x * blockDim.x + threadIdx.x; i < rows * 4;
        i += gridDim.x * blockDim.x) {
     const unsigned row = i / 4;
@@ -101,8 +142,17 @@ RAFT_KERNEL scatter(const float* data,
     const auto key     = static_cast<uint64_t>(keys[row]);
     if (key >= key_count) { continue; }
     const unsigned site = static_cast<unsigned>(key) * 4 + col;
+    auto* destination   = primary + site;
+    if constexpr (Sampled) {
+      if (skew) {
+        const auto slot = sampled_bucket(static_cast<unsigned>(key));
+        if (route[slot] == key) {
+          destination = hot + (slot * sampled_planes + (row & (sampled_planes - 1))) * 4 + col;
+        }
+      }
+    }
     deposit<Routed>(product<Weighted>(data[row * stride + col], weights, row),
-                    primary + site,
+                    destination,
                     residual + site,
                     site,
                     flags,
@@ -110,7 +160,7 @@ RAFT_KERNEL scatter(const float* data,
   }
 }
 
-template <int Columns, bool Weighted, bool Routed, class KeyIt, class Weight>
+template <int Columns, bool Weighted, bool Routed, class KeyIt, class Weight, bool Sampled = false>
 RAFT_KERNEL finish(const float* data,
                    int64_t stride,
                    KeyIt keys,
@@ -122,9 +172,10 @@ RAFT_KERNEL finish(const float* data,
                    const unsigned* flags,
                    rrbk_bins_plan plan,
                    float* output,
-                   const unsigned* route)
+                   const unsigned* route,
+                   const double* hot = nullptr)
 {
-  const bool resident          = Routed && (*route & 1u) != 0;
+  const bool resident          = Routed && !Sampled && (*route & 1u) != 0;
   const unsigned tid           = threadIdx.x;
   constexpr unsigned band_keys = band_cells / Columns;
   const unsigned first         = blockIdx.x * band_keys;
@@ -141,7 +192,16 @@ RAFT_KERNEL finish(const float* data,
   if (!resident && tid < count * Columns && !redo[tid]) {
     // Every primary prefix uses at most 2^53 q32 units. Every residual
     // prefix uses at most 2^51 q64 units. Both sums are exact in binary64.
-    output[offset] = finish_planes(primary[offset], residual[offset]);
+    double high = primary[offset];
+    if constexpr (Sampled) {
+      const unsigned key = offset / Columns, slot = sampled_bucket(key);
+      if (route[sampled_buckets] && route[slot] == key) {
+        for (unsigned plane = 0; plane < sampled_planes; ++plane) {
+          high += hot[(slot * sampled_planes + plane) * Columns + offset % Columns];
+        }
+      }
+    }
+    output[offset] = finish_planes(high, residual[offset]);
   }
   if (!__syncthreads_or(redo[tid])) { return; }
   extern __shared__ integer bins[];
@@ -174,6 +234,7 @@ RAFT_KERNEL finish(const float* data,
 struct workspace_plan {
   std::size_t bytes = 0;
   rrbk_bins_plan bins{};
+  std::size_t sampled_bytes = 0;
 };
 
 inline workspace_plan make_workspace_plan(int64_t stride,
@@ -192,7 +253,85 @@ inline workspace_plan make_workspace_plan(int64_t stride,
   const auto cells = static_cast<unsigned>(key_count) * 4;
   const auto route_bytes =
     cells <= kResidentMaxCells ? (ceildiv(cells, 32u) + 1) * sizeof(unsigned) : 0;
-  return {cells * 2 * sizeof(double) + route_bytes, bins};
+  const auto legacy_bytes = cells * 2 * sizeof(double) + route_bytes;
+  const auto sampled_bytes =
+    key_count <= 10000
+      ? legacy_bytes + sampled_buckets * (sizeof(unsigned) + sampled_planes * 4 * sizeof(double))
+      : 0;
+  return {legacy_bytes, bins, sampled_bytes};
+}
+
+template <class KeyIt, class Weight, class Workspace>
+bool try_sampled(const float* data,
+                 int64_t stride,
+                 KeyIt keys,
+                 const Weight* weights,
+                 int64_t rows,
+                 int64_t columns,
+                 int64_t key_count,
+                 float* output,
+                 cudaStream_t stream,
+                 bool dry_run,
+                 bool reset,
+                 Workspace workspace)
+{
+  const auto plan = make_workspace_plan(stride, rows, columns, key_count, reset);
+  if (plan.sampled_bytes == 0) { return false; }
+  if constexpr (std::is_same_v<Workspace, raft::device_span<std::byte>>) {
+    if (workspace.data() != nullptr) {
+      const auto address = reinterpret_cast<std::uintptr_t>(workspace.data());
+      const auto padding = (0u - address) % rrbk_workspace_alignment;
+      if (workspace.size() < plan.sampled_bytes + padding) { return false; }
+    }
+  }
+  const unsigned n = static_cast<unsigned>(rows), k = static_cast<unsigned>(key_count),
+                 cells     = k * 4;
+  const unsigned hot_words = sampled_buckets * sampled_planes * 4, flag_words = ceildiv(cells, 32u);
+  try {
+    rrbk_with_temporary_storage(plan.sampled_bytes, stream, dry_run, workspace, [&](void* buffer) {
+      auto* primary  = static_cast<double*>(buffer);
+      auto* hot      = primary + cells;
+      auto* residual = hot + hot_words;
+      auto* flags    = reinterpret_cast<unsigned*>(residual + cells);
+      auto* tags     = flags + flag_words;
+      initialize_sampled<<<128, threads, 0, stream>>>(
+        keys, n, k, 2 * cells + hot_words, flag_words, primary, flags, tags);
+      RAFT_CUDA_TRY(cudaPeekAtLastError());
+      const unsigned blocks = std::min(8192u, ceildiv(n * 4, threads));
+      const auto launch     = [&]<bool Weighted>() {
+        scatter<Weighted, true, KeyIt, Weight, true><<<blocks, threads, 0, stream>>>(
+          data, stride, keys, weights, n, k, primary, residual, flags, output, tags, hot);
+        RAFT_CUDA_TRY(cudaPeekAtLastError());
+        finish<4, Weighted, true, KeyIt, Weight, true>
+          <<<ceildiv(cells, band_cells),
+                 threads,
+                 band_cells * plan.bins.nbins * sizeof(integer),
+                 stream>>>(data,
+                       stride,
+                       keys,
+                       weights,
+                       n,
+                       k,
+                       primary,
+                       residual,
+                       flags,
+                       plan.bins,
+                       output,
+                       tags,
+                       hot);
+        RAFT_CUDA_TRY(cudaPeekAtLastError());
+      };
+      if (weights != nullptr) {
+        launch.template operator()<true>();
+      } else {
+        launch.template operator()<false>();
+      }
+    });
+  } catch (const rmm::bad_alloc&) {
+    // A resource able to service the smaller two-plane layout retains that path.
+    return false;
+  }
+  return true;
 }
 
 template <class KeyIt, class Weight, class Workspace = rrbk_no_caller_workspace>
