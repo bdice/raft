@@ -5,6 +5,37 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Combined narrow and sixteen-column FP64 changes
+
+**756/777 cases met the 10% upstream limit.** This build combines the unweighted narrow launch change and the indexed sixteen-column FP64 reduction. It uses the original allocator-backed API for each timing. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round15-combined-medians.csv) · [All timings](results/gb300-2026-12-03/round15-combined-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round15-combined-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round15-combined-cuml.png) | 512/512 | 0.721× | 1.057× | [Ada and GB10](results/gb300-2026-12-03/round15-combined-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round15-combined-cuvs.png) | 219/240 | 0.698× | 9.267× | [Ada and GB10](results/gb300-2026-12-03/round15-combined-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round15-combined-training.png) | 25/25 | 0.909× | 1.051× | [B100 and H100](results/gb300-2026-12-03/round15-combined-training.png) |
+
+The largest slowdown was the weighted uniform FP64 reduction at 1,000 keys and 4 columns. It took 233.7 µs versus 25.2 µs upstream.
+
+On the 1,000-key, four-column weighted FP64 case the two isolated builds measured 44.43 and 46.32 µs. In this combined sweep the first 18 samples ranged from 205.63 to 757.31 µs and the last two measured 46.30 and 44.45 µs. The four paired reruns below independently remeasure this shape.
+
+### GB300 profiles for the revised FP64 reductions
+
+The Systems and Compute captures used the upstream and fork binaries from the combined narrow-launch and indexed-accumulator sweep. Each unprofiled median uses twenty cold-cache repetitions with one million uniform labels. Four-column calls are unweighted and sixteen-column calls are weighted.
+
+| Keys × columns | Build | Unprofiled µs | Time with a kernel or memset active in Systems, µs | Profiled kernel | Its duration in Compute, µs |
+|---|---|---:|---:|---|---:|
+| 1,000 × 16 | Upstream | 67.168 | 63.041 | `sum_rows_by_key_kernel_rowmajor_elementwise` | 59.424 |
+| 1,000 × 16 | Fork | 112.688 | 103.553 | `scatter_selected` | 86.240 |
+| 1,000 × 4 | Fork | 43.936 | 29.472 | `scatter` | 26.944 |
+| 1,000 × 4 | Upstream | 40.560 | 36.800 | `sum_rows_by_key_kernel_rowmajor_elementwise` | 36.832 |
+
+[Kernel counters, event boundaries and build fingerprints](results/gb300-2026-12-03/nsight-round15-fp64.zip)
+
+The combined compiled source passed all 83 GB300 tests. All 752 reduction fingerprints matched on the GB300 and Ada, and all 25 GB300 training configurations repeated bit for bit. [Combined build verification](results/gb300-2026-12-03/round15-combined-numerical-checks.zip)
+
+Three experimental FP32 accumulators retained the 64-column CSR kernel's existing warp layout and added exact replay. All three passed cancellation, near-midpoint, overflow and nonfinite fixtures on both GPUs. For one million weighted uniform rows and 10,000 keys, the integer and compensated variants measured 358.94 and 370.29 µs in their matched trial. The preceding fork took 224.00 µs and upstream took 74.34 µs. [GPU measurements, source and CPU-reference comparisons](results/gb300-2026-12-03/round15-c64-numerical-checks.zip)
+
 ## Indexed FP64 reduction at sixteen columns
 
 **755/777 cases met the 10% upstream limit.** This isolated implementation uses a sampled exponent interval for large reductions. It checks the exponent of every term and replays exceptions with exact arithmetic. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round15-indexed-medians.csv) · [All timings](results/gb300-2026-12-03/round15-indexed-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round15-indexed-build.zip)
@@ -19,6 +50,8 @@ The largest slowdown was the weighted uniform FP32 reduction at 10,000 keys and 
 
 The targeted run also checked 38 uniform and Zipf cases spanning both sides of the 768-rows-per-key threshold. For one million weighted uniform rows, the indexed result was 114.66 µs, the preceding fork was 204.93 µs, and upstream was 67.17 µs. All 330 active observations matched the independent rounded-product reference. All 240 observations below the threshold matched the preceding fork. [Source patch, 2,850 native timings and cross-device checks](results/gb300-2026-12-03/fp64-c16-cutoff-g2-evidence.zip)
 
+One unweighted broad-exponent case below the dispatch threshold initially took 1.129× the preceding fork across paired rounds. An eight-round retest used the same binaries and alternated process order. At 262,144 rows its pooled medians were 173.97 and 177.10 µs (0.982×). At one million weighted rows the active indexed path took 213.47 versus 208.21 µs (1.025×). Individual round ratios ranged from 0.731× to 1.311× for the first case and 0.944× to 1.152× for the second. Both comparisons here use the preceding fork as their denominator. [160 samples and per-round ratios](results/gb300-2026-12-03/fp64-c16-cutoff-g2-drift-evidence.zip)
+
 ## Narrow unweighted FP64 launch change
 
 **754/777 cases met the 10% upstream limit.** This isolated change clears the output and carry storage in one launch and uses a 128-block cooperative finalizer on the selected unweighted shapes. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round15-launch-medians.csv) · [All timings](results/gb300-2026-12-03/round15-launch-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round15-launch-build.zip)
@@ -30,6 +63,22 @@ The targeted run also checked 38 uniform and Zipf cases spanning both sides of t
 | [Balanced fits](results/gb300-2026-12-03/round15-launch-training.png) | 24/25 | 0.907× | 1.133× | [B100 and H100](results/gb300-2026-12-03/round15-launch-training.png) |
 
 The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 95.0 µs versus 25.2 µs upstream.
+
+### Paired reruns and numerical checks
+
+**757/777 cases met the 10% limit after four paired reruns.** The reruns covered every case initially above 1.06× upstream (26 cases). The other 751 cells keep their original full-sweep measurements. Each ratio divides the fork median by the upstream median on the same GB300.
+
+| Grid | Within 10% | Worst time / upstream | Comparison with the review |
+|---|---:|---:|---|
+| [cuML](results/gb300-2026-12-03/round15-launch-recheck-cuml.png) | 512/512 | 1.050× | [Ada and GB10 and GB300](results/gb300-2026-12-03/round15-launch-recheck-cuml-history.png) |
+| [cuVS](results/gb300-2026-12-03/round15-launch-recheck-cuvs.png) | 220/240 | 3.944× | [Ada and GB10 and GB300](results/gb300-2026-12-03/round15-launch-recheck-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round15-launch-recheck-training.png) | 25/25 | 1.052× | [B100 and H100 and GB300](results/gb300-2026-12-03/round15-launch-recheck-training.png) |
+
+The largest remaining regression was the weighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 107.52 µs on the fork and 27.26 µs upstream (3.944×). [All 777 medians](results/gb300-2026-12-03/round15-launch-recheck-all-medians.csv) · [Fresh samples](results/gb300-2026-12-03/round15-launch-recheck-samples.csv.gz) · [Reviewed PR and fork on GB300](results/gb300-2026-12-03/round15-launch-recheck-cuvs-reviewed-focus.png)
+
+For one million uniform FP64 rows, the unweighted 1,000-key, four-column reduction took 43.42 µs on the fork and 40.56 µs upstream (1.071×). At 1,000 keys and sixteen weighted columns it took 184.82 µs on the fork and 66.59 µs upstream (2.775×).
+
+All 752 reductions repeated bit for bit over five additional GB300 calls. Their fingerprints matched on Ada, including the 32 full-size inputs generated on demand. All 25 complete centroid arrays repeated over three GB300 fits per shape. The native build passed 83 unit tests. [Numerical verification archive](results/gb300-2026-12-03/round15-launch-numerical-checks.zip)
 
 ## CUDA device-link fix
 
