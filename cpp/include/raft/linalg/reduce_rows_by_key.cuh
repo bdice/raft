@@ -161,8 +161,14 @@ std::size_t reduce_rows_by_key_workspace_size(std::int64_t lda,
       bytes = detail::rrbk_fp_two_plane::make_workspace_plan(lda, nrows, ncols, nkeys, reset_sums).bytes;
     }
   } else if constexpr (std::is_same_v<T, double>) {
-    bytes = weighted ? detail::rrbk_certified54::workspace_bytes(lda, nrows, ncols, nkeys, reset_sums)
-                     : detail::rrbk_add52_three_limb::workspace_bytes(lda, nrows, ncols, nkeys, reset_sums);
+    bytes =
+      detail::rrbk_fp64_q52_credit::workspace_bytes(lda, nrows, ncols, nkeys, weighted, reset_sums);
+    if (bytes == 0) {
+      bytes =
+        weighted
+          ? detail::rrbk_certified54::workspace_bytes(lda, nrows, ncols, nkeys, reset_sums)
+          : detail::rrbk_add52_three_limb::workspace_bytes(lda, nrows, ncols, nkeys, reset_sums);
+    }
   }
   return bytes == 0 ? 0 : bytes + detail::rrbk_workspace_alignment - 1;
 }

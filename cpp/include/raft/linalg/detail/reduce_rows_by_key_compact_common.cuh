@@ -11,6 +11,9 @@
 
 #include <cuda/atomic>
 
+#include <cstddef>
+#include <type_traits>
+
 namespace raft::linalg::detail {
 
 // Common-exponent products share one integer counter per output and replica.
@@ -94,11 +97,11 @@ DI void rrbk_compact_finish_cell(unsigned i,
                                  const rrbk_compact_node* cold,
                                  int low_exponent,
                                  rrbk_bins_plan plan,
-                                 float* sums)
+                                 float* sums,
+                                 float previous)
 {
   const auto value     = static_cast<long long>(total);
   unsigned next        = head & kCompactIndexMask;
-  const float previous = sums[i];
   if (next == 0) {
     // For the selected exponent band both the unit and the product are normal
     // (or zero). This power of two cannot introduce a second rounding.
@@ -125,6 +128,13 @@ DI void rrbk_compact_finish_cell(unsigned i,
   sums[i] = rrbk_compact_finish_raw(raw, flags, previous, plan);
 }
 
+struct rrbk_compact_reset_data {
+  const unsigned long long* words;
+  const rrbk_compact_node* cold;
+  unsigned replicas;
+  int low_exponent;
+};
+
 // Overflowed lists are discarded in their entirety. One fixed CTA examines
 // each key band. It recomputes only outputs marked overflowed from all rows
 // using two exact shared-memory replicas, and never needs a global rescan
@@ -134,7 +144,8 @@ template <int Cols,
           typename KeyIt,
           typename Weight,
           typename I,
-          unsigned BandKeys = 64>
+          unsigned BandKeys = 64,
+          class ResetData   = std::nullptr_t>
 RAFT_KERNEL rrbk_compact_overflow_kernel(DataIt data,
                                          I stride,
                                          KeyIt keys,
@@ -143,7 +154,8 @@ RAFT_KERNEL rrbk_compact_overflow_kernel(DataIt data,
                                          unsigned key_count,
                                          const unsigned* heads,
                                          rrbk_bins_plan plan,
-                                         float* sums)
+                                         float* sums,
+                                         ResetData reset_data)
 {
   constexpr unsigned locals   = Cols * BandKeys;
   const unsigned key_begin    = blockIdx.x * BandKeys;
@@ -153,6 +165,17 @@ RAFT_KERNEL rrbk_compact_overflow_kernel(DataIt data,
   __shared__ unsigned flags[locals];
   const bool overflow = t < limit && (heads[output_begin + t] & kCompactOverflow) != 0;
   if (t < locals) { flags[t] = overflow; }
+  if constexpr (!std::is_same_v<ResetData, std::nullptr_t>) {
+    if (t < limit && !overflow) {
+      const unsigned out       = output_begin + t;
+      unsigned long long value = 0;
+      for (unsigned r = 0; r < reset_data.replicas; ++r) {
+        value += reset_data.words[r * key_count * Cols + out];
+      }
+      rrbk_compact_finish_cell(
+        out, value, heads[out], reset_data.cold, reset_data.low_exponent, plan, sums, 0.0f);
+    }
+  }
   if (__syncthreads_or(overflow) == 0) { return; }
 
   extern __shared__ __align__(16) unsigned char rrbk_compact_overflow_storage[];
@@ -188,7 +211,9 @@ RAFT_KERNEL rrbk_compact_overflow_kernel(DataIt data,
   raw[plan.nbins - 1] = static_cast<unsigned long long>((static_cast<long long>(first) >> 3) +
                                                         (static_cast<long long>(second) >> 3));
   const unsigned out  = output_begin + t;
-  sums[out]           = rrbk_compact_finish_raw(raw, (first | second) & 7u, sums[out], plan);
+  float previous      = 0.0f;
+  if constexpr (std::is_same_v<ResetData, std::nullptr_t>) { previous = sums[out]; }
+  sums[out] = rrbk_compact_finish_raw(raw, (first | second) & 7u, previous, plan);
 }
 
 }  // namespace raft::linalg::detail

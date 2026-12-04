@@ -1457,6 +1457,81 @@ TEST(ReduceRowsByKey, FP32WeightedTileMasksPreserveColumnAndRowOrder)
   }
 }
 
+TEST(ReduceRowsByKey, FP64C1Q52DenseReplayMatchesCallerWorkspace)
+{
+  constexpr int64_t rows = 262144, cols = 1, keys = 768, stride = 3;
+  constexpr auto tiny = std::numeric_limits<double>::denorm_min();
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle);
+  std::vector<double> matrix(rows * stride, 0.0), weights(rows, 1.0), expected(keys), actual(keys);
+  std::vector<uint64_t> labels(rows, (uint64_t{1} << 32) + 1);
+  auto put = [&](int row, uint64_t key, double value) {
+    labels[row]          = key;
+    matrix[row * stride] = value;
+  };
+  for (int band = 0; band < 9; ++band) {
+    const auto key = band * 32 + 2;
+    put(3 * band, key, 0x1p900);
+    put(3 * band + 1, key, -0x1p900);
+    put(3 * band + 2, key, band & 1 ? -tiny : tiny);
+    expected[key] = band & 1 ? -tiny : tiny;
+  }
+  // A certified q52 rounding witness has a different word from exact replay.
+  put(40, 1, 0.25 + 0x1p-53);
+  put(41, 1, 1.125);
+  put(42, 1, -0.5);
+  expected[1] = 0.875;
+  put(43, (uint64_t{1} << 32) + 1, 4.0);
+
+  rmm::device_uvector<double> in(matrix.size(), stream), w(weights.size(), stream),
+    out(actual.size(), stream);
+  rmm::device_uvector<uint64_t> d_labels(labels.size(), stream);
+  update_device(in.data(), matrix.data(), matrix.size(), stream);
+  update_device(w.data(), weights.data(), weights.size(), stream);
+  update_device(d_labels.data(), labels.data(), labels.size(), stream);
+  for (bool weighted : {false, true}) {
+    const auto* weight = weighted ? w.data() : nullptr;
+    const auto bytes =
+      reduce_rows_by_key_workspace_size<double>(stride, rows, cols, keys, weighted);
+    ASSERT_GT(bytes, 7u);
+    rmm::device_uvector<std::byte> scratch(bytes + 1, stream);
+    auto check_all = [&] {
+      update_host(actual.data(), out.data(), actual.size(), stream);
+      resource::sync_stream(handle);
+      for (int64_t key = 0; key < keys; ++key) {
+        ASSERT_EQ(std::bit_cast<uint64_t>(actual[key]), std::bit_cast<uint64_t>(expected[key]))
+          << "key " << key << " weighted " << weighted;
+      }
+    };
+    reduce_rows_by_key(in.data(),
+                       stride,
+                       d_labels.data(),
+                       weight,
+                       nullptr,
+                       rows,
+                       cols,
+                       keys,
+                       out.data(),
+                       stream.get());
+    check_all();
+    for (auto supplied : {bytes, std::size_t{1}, bytes}) {
+      const raft::device_span<std::byte> span{scratch.data() + 1, supplied};
+      reduce_rows_by_key_with_workspace(in.data(),
+                                        stride,
+                                        d_labels.data(),
+                                        weight,
+                                        rows,
+                                        cols,
+                                        keys,
+                                        out.data(),
+                                        stream.get(),
+                                        span,
+                                        true);
+      check_all();
+    }
+  }
+}
+
 TEST(ReduceRowsByKey, ReusesMisalignedWorkspaceAcrossCalls)
 {
   constexpr int rows = 262147, keys = 10000, columns = 1;
@@ -1535,6 +1610,98 @@ TEST(ReduceRowsByKey, FP64ShardedHotKeysAndSparseReplay)
       if (i == 7 * columns) { expected = std::numeric_limits<double>::denorm_min(); }
       if (i == 8 * columns) { expected = 0x1p-4; }
       ASSERT_EQ(std::bit_cast<uint64_t>(actual[i]), std::bit_cast<uint64_t>(expected)) << i;
+    }
+  }
+}
+
+TEST(ReduceRowsByKey, CompactFusedResetOverwritesAllKeys)
+{
+  constexpr int rows = 262'145;
+  raft::resources handle;
+  auto stream = resource::get_cuda_stream(handle);
+  std::vector<int64_t> labels(rows, int64_t{1} << 32);
+  std::fill_n(labels.begin(), 97, 7);
+  labels.back() = 5;
+  rmm::device_uvector<int64_t> device_labels(rows, stream);
+  update_device(device_labels.data(), labels.data(), rows, stream);
+  for (int cols : {1, 4}) {
+    const int keys = cols == 1 ? 10000 : 1000;
+    std::vector<float> matrix(rows * cols, 3.0f);
+    // The populated key exceeds the list limit and replays subnormals. Key 5
+    // has a single regular term. All other keys must be set to positive zero.
+    std::fill_n(matrix.begin(), 97 * cols, std::numeric_limits<float>::denorm_min());
+    std::vector<float> output(keys * cols, std::numeric_limits<float>::quiet_NaN());
+    rmm::device_uvector<float> device_matrix(matrix.size(), stream), sums(output.size(), stream);
+    update_device(device_matrix.data(), matrix.data(), matrix.size(), stream);
+    update_device(sums.data(), output.data(), output.size(), stream);
+    reduce_rows_by_key(device_matrix.data(),
+                       cols,
+                       device_labels.data(),
+                       static_cast<const float*>(nullptr),
+                       nullptr,
+                       rows,
+                       cols,
+                       keys,
+                       sums.data(),
+                       stream.get(),
+                       true);
+    update_host(output.data(), sums.data(), output.size(), stream);
+    resource::sync_stream(handle);
+    for (int i = 0; i < keys * cols; ++i) {
+      const uint32_t expected = i / cols == 5   ? std::bit_cast<uint32_t>(3.0f)
+                                : i / cols == 7 ? 97u
+                                                : 0u;
+      ASSERT_EQ(std::bit_cast<uint32_t>(output[i]), expected) << i;
+    }
+  }
+}
+
+TEST(ReduceRowsByKey, FP64SingleColumnSampledWindowReplaysOutliers)
+{
+  constexpr int rows = 262'145, keys = 1000;
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle);
+  std::vector<double> input(rows), actual(keys), expected(keys);
+  std::vector<int64_t> labels(rows), scaled(keys, 0);
+  for (int r = 0; r < rows; ++r) {
+    const int key      = r % (keys - 3);
+    const int64_t term = r % 3 == 0 ? 1 : (int64_t{1} << 48) * (r % 2 ? -1 : 1);
+    labels[r]          = key;
+    input[r]           = std::ldexp(static_cast<double>(term), -36);
+    if (r < rows - 5) { scaled[key] += term; }
+  }
+  for (int k = 0; k < keys; ++k) {
+    expected[k] = std::ldexp(static_cast<double>(scaled[k]), -36);
+  }
+  // Exceptional rows outside the sample still require a complete exact replay.
+  const double tiny = std::numeric_limits<double>::denorm_min();
+  labels[rows - 5] = labels[rows - 4] = labels[rows - 3] = keys - 1;
+  input[rows - 5]                                        = 0x1p900;
+  input[rows - 4]                                        = -0x1p900;
+  input[rows - 3]                                        = tiny;
+  expected.back()                                        = tiny;
+  labels[rows - 2]                                       = -1;
+  labels[rows - 1]                                       = (int64_t{1} << 32) + 1;
+  rmm::device_uvector<int64_t> d_keys(rows, stream);
+  rmm::device_uvector<double> d_input(rows, stream), sums(keys, stream);
+  update_device(d_keys.data(), labels.data(), rows, stream);
+  update_device(d_input.data(), input.data(), rows, stream);
+  for (int rep = 0; rep < 2; ++rep) {
+    reduce_rows_by_key(d_input.data(),
+                       1,
+                       d_keys.data(),
+                       static_cast<const double*>(nullptr),
+                       nullptr,
+                       rows,
+                       1,
+                       keys,
+                       sums.data(),
+                       stream.get(),
+                       true);
+    update_host(actual.data(), sums.data(), keys, stream);
+    resource::sync_stream(handle);
+    for (int k = 0; k < keys; ++k) {
+      ASSERT_EQ(std::bit_cast<uint64_t>(actual[k]), std::bit_cast<uint64_t>(expected[k])) << k;
     }
   }
 }

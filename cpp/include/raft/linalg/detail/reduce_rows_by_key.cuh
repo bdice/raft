@@ -11,6 +11,7 @@
 #include "reduce_rows_by_key_fp32_four.cuh"
 #include "reduce_rows_by_key_fp32_hot_directory.cuh"
 #include "reduce_rows_by_key_fp64_c16_modular.cuh"
+#include "reduce_rows_by_key_fp64_q52_credit.cuh"
 #include "reduce_rows_by_key_fp64_three_limb.cuh"
 #include "reduce_rows_by_key_scratch.cuh"
 
@@ -1567,6 +1568,60 @@ RAFT_KERNEL rrbk_compact_add_kernel(DataIt data,
   }
 }
 
+// Issue two independent coalesced loads before consuming either product. The
+// first grid covers half the input and the second half may end in a partial warp.
+template <unsigned Columns, bool Weighted, typename KeyIt>
+RAFT_KERNEL rrbk_compact_add_paired(const float* data,
+                                    KeyIt keys,
+                                    const float* weights,
+                                    unsigned rows,
+                                    unsigned outputs,
+                                    unsigned replicas,
+                                    unsigned capacity,
+                                    unsigned long long* hot,
+                                    unsigned* heads,
+                                    unsigned* total,
+                                    rrbk_compact_node* cold)
+{
+  constexpr unsigned kLowExponent = 109;
+  const unsigned index            = blockIdx.x * blockDim.x + threadIdx.x;
+  const unsigned step             = gridDim.x * blockDim.x;
+  const unsigned column           = index % Columns;
+  hot += ((threadIdx.x / 32u) & (replicas - 1u)) * outputs;
+  const unsigned key_count = outputs / Columns;
+  const unsigned row0      = index / Columns;
+  const unsigned row1      = (index + step) / Columns;
+  const auto key0          = static_cast<uint64_t>(keys[row0]);
+  const auto key1          = row1 < rows ? static_cast<uint64_t>(keys[row1]) : uint64_t{key_count};
+  const bool valid0        = key0 < key_count;
+  const bool valid1        = key1 < key_count;
+  const float x0           = valid0 ? data[index] : 0.0f;
+  const float x1           = valid1 ? data[index + step] : 0.0f;
+  const float w0           = Weighted && valid0 ? weights[row0] : 1.0f;
+  const float w1           = Weighted && valid1 ? weights[row1] : 1.0f;
+  const unsigned bits0     = __float_as_uint(Weighted ? __fmul_rn(x0, w0) : x0);
+  const unsigned bits1     = __float_as_uint(Weighted ? __fmul_rn(x1, w1) : x1);
+  const unsigned exp0      = (bits0 >> 23) & 255u;
+  const unsigned exp1      = (bits1 >> 23) & 255u;
+  const bool hot0          = exp0 - kLowExponent <= 127u - kLowExponent;
+  const bool hot1          = exp1 - kLowExponent <= 127u - kLowExponent;
+  const unsigned out0      = static_cast<unsigned>(key0) * Columns + column;
+  const unsigned out1      = static_cast<unsigned>(key1) * Columns + column;
+  auto push_hot            = [hot](unsigned bits, unsigned exponent, unsigned output) {
+    const auto magnitude = static_cast<unsigned long long>((bits & 0x7fffffu) | 0x800000u)
+                           << (exponent - kLowExponent);
+    atomicAdd(hot + output, (bits >> 31) != 0 ? 0ull - magnitude : magnitude);
+  };
+  if (hot0) { push_hot(bits0, exp0, out0); }
+  if (hot1) { push_hot(bits1, exp1, out1); }
+  if (!hot0 && (bits0 & 0x7fffffffu) != 0) {
+    rrbk_compact_push(bits0, heads + out0, total, cold, capacity);
+  }
+  if (!hot1 && (bits1 & 0x7fffffffu) != 0) {
+    rrbk_compact_push(bits1, heads + out1, total, cold, capacity);
+  }
+}
+
 template <int Cols>
 RAFT_KERNEL rrbk_compact_finish_kernel(const unsigned long long* hot,
                                        const unsigned* heads,
@@ -1586,7 +1641,7 @@ RAFT_KERNEL rrbk_compact_finish_kernel(const unsigned long long* hot,
   for (unsigned r = 0; r < replicas; ++r) {
     total += hot[r * outputs + i];
   }
-  rrbk_compact_finish_cell(i, total, heads[i], cold, low_exponent, plan, sums);
+  rrbk_compact_finish_cell(i, total, heads[i], cold, low_exponent, plan, sums, sums[i]);
 }
 
 struct rrbk_compact_scratch_plan {
@@ -1611,7 +1666,12 @@ inline rrbk_compact_scratch_plan rrbk_plan_compact_scratch(unsigned outputs, uns
   return {replicas, hot_count, seen_words, metadata, capacity};
 }
 
-template <int Cols, typename DataIt, typename KeyIt, typename Weight, typename I,
+template <int Cols,
+          bool FuseReset = false,
+          typename DataIt,
+          typename KeyIt,
+          typename Weight,
+          typename I,
           typename Workspace = rrbk_no_caller_workspace>
 void rrbk_compact_launch(DataIt data,
                          I stride,
@@ -1621,7 +1681,9 @@ void rrbk_compact_launch(DataIt data,
                          I keys_count,
                          float* sums,
                          cudaStream_t stream,
-                         bool dry_run, bool reset_sums, Workspace workspace = {})
+                         bool dry_run,
+                         bool reset_sums,
+                         Workspace workspace = {})
 {
   const unsigned outputs = keys_count * Cols;
   const auto plan = rrbk_make_bins_plan(rows);
@@ -1646,22 +1708,107 @@ void rrbk_compact_launch(DataIt data,
 
     constexpr unsigned block = 256;
     const auto grid = std::min<unsigned>(ceildiv(static_cast<unsigned>(rows) * Cols, block), 8192);
-    raft::launch_kernel({stream, 0, false}, dim3(grid), dim3(block),
-                        rrbk_compact_add_kernel<Cols, DataIt, KeyIt, Weight, I>,
-                        data, stride, keys, weights, rows, outputs, low_exponent, replicas,
-                        capacity, hot, heads, seen, total, cold);
-    raft::launch_kernel({stream, 0, false}, dim3(ceildiv(outputs, block)), dim3(block),
-                        rrbk_compact_finish_kernel<Cols>, static_cast<const unsigned long long*>(hot),
-                        static_cast<const unsigned*>(heads), static_cast<const unsigned*>(seen),
-                        static_cast<const rrbk_compact_node*>(cold), outputs, replicas,
-                        low_exponent, plan, sums);
-    const auto key_count = static_cast<unsigned>(keys_count);
-    const size_t shared = 2 * Cols * kCompactBandsize * plan.nbins * sizeof(unsigned long long);
-    raft::launch_kernel({stream, shared, false},
-                        dim3(ceildiv(key_count, static_cast<unsigned>(kCompactBandsize))), dim3(block),
-                        rrbk_compact_overflow_kernel<Cols, DataIt, KeyIt, Weight, I>,
-                        data, stride, keys, weights, rows, key_count,
-                        static_cast<const unsigned*>(heads), plan, sums);
+    bool paired     = false;
+    if constexpr (FuseReset && std::is_same_v<Weight, float> &&
+                  (std::is_same_v<DataIt, const float*> || std::is_same_v<DataIt, float*>)) {
+      paired = stride == Cols && low_exponent == 109;
+      if (paired) {
+        const auto pairs  = ceildiv(static_cast<unsigned>(rows) * Cols, 2u * block);
+        const auto launch = [&]<bool Weighted>() {
+          raft::launch_kernel({stream, 0, false},
+                              dim3(pairs),
+                              dim3(block),
+                              rrbk_compact_add_paired<Cols, Weighted, KeyIt>,
+                              static_cast<const float*>(data),
+                              keys,
+                              weights,
+                              static_cast<unsigned>(rows),
+                              outputs,
+                              replicas,
+                              capacity,
+                              hot,
+                              heads,
+                              total,
+                              cold);
+        };
+        if (weights != nullptr) {
+          launch.template operator()<true>();
+        } else {
+          launch.template operator()<false>();
+        }
+      }
+    }
+    if (!paired) {
+      raft::launch_kernel({stream, 0, false},
+                          dim3(grid),
+                          dim3(block),
+                          rrbk_compact_add_kernel<Cols, DataIt, KeyIt, Weight, I>,
+                          data,
+                          stride,
+                          keys,
+                          weights,
+                          rows,
+                          outputs,
+                          low_exponent,
+                          replicas,
+                          capacity,
+                          hot,
+                          heads,
+                          seen,
+                          total,
+                          cold);
+    }
+    if constexpr (FuseReset) {
+      constexpr unsigned band = 16;
+      const auto key_count    = static_cast<unsigned>(keys_count);
+      const size_t shared     = 2 * Cols * band * plan.nbins * sizeof(unsigned long long);
+      const rrbk_compact_reset_data reset_data{hot, cold, replicas, low_exponent};
+      raft::launch_kernel(
+        {stream, shared, false},
+        dim3(ceildiv(key_count, band)),
+        dim3(block),
+        rrbk_compact_overflow_kernel<Cols, DataIt, KeyIt, Weight, I, band, rrbk_compact_reset_data>,
+        data,
+        stride,
+        keys,
+        weights,
+        rows,
+        key_count,
+        static_cast<const unsigned*>(heads),
+        plan,
+        sums,
+        reset_data);
+    } else {
+      raft::launch_kernel({stream, 0, false},
+                          dim3(ceildiv(outputs, block)),
+                          dim3(block),
+                          rrbk_compact_finish_kernel<Cols>,
+                          static_cast<const unsigned long long*>(hot),
+                          static_cast<const unsigned*>(heads),
+                          static_cast<const unsigned*>(seen),
+                          static_cast<const rrbk_compact_node*>(cold),
+                          outputs,
+                          replicas,
+                          low_exponent,
+                          plan,
+                          sums);
+      const auto key_count = static_cast<unsigned>(keys_count);
+      const size_t shared  = 2 * Cols * kCompactBandsize * plan.nbins * sizeof(unsigned long long);
+      raft::launch_kernel({stream, shared, false},
+                          dim3(ceildiv(key_count, static_cast<unsigned>(kCompactBandsize))),
+                          dim3(block),
+                          rrbk_compact_overflow_kernel<Cols, DataIt, KeyIt, Weight, I>,
+                          data,
+                          stride,
+                          keys,
+                          weights,
+                          rows,
+                          key_count,
+                          static_cast<const unsigned*>(heads),
+                          plan,
+                          sums,
+                          nullptr);
+    }
   });
 }
 
@@ -3570,6 +3717,10 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
   constexpr bool kIsDoublePointer =
     std::is_same_v<DataIteratorT, const double*> || std::is_same_v<DataIteratorT, double*>;
   if constexpr (std::is_same_v<SumsT, double> && kIsDoublePointer) {
+    if (rrbk_fp64_q52_credit::try_reduce(
+          d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run, reset_sums, workspace)) {
+      return;
+    }
     if (rrbk_add52_three_limb::try_reduce(static_cast<const double*>(d_A),
                                          ld, d_keys, d_weights, m, n, k, d_sums, st,
                                          reset_sums, dry_run, workspace)) {
@@ -3697,6 +3848,23 @@ void reduce_rows_by_key(const DataIteratorT d_A,
                              dry_run,
                              reset_sums)) {
     return;
+  }
+  if constexpr (std::is_same_v<SumsT, float> && (std::is_same_v<DataIteratorT, const float*> ||
+                                                 std::is_same_v<DataIteratorT, float*>)) {
+    const int64_t m = nrows, n = ncols, k = nkeys, ld = lda;
+    if (reset_sums && m >= 262144 && m <= (1 << 20) && k >= 768 && k <= 10000 &&
+        ((n == 4 && k < 8192) || (n == 1 && k >= 8192)) && ld >= n &&
+        ld <= (INT64_MAX / int64_t{sizeof(float)} - n) / m) {
+      // The fused finish writes every output, including keys without input rows.
+      if (n == 1) {
+        rrbk_compact_launch<1, true>(
+          d_A, ld, d_keys, d_weights, m, k, d_sums, stream, dry_run, true, workspace);
+      } else {
+        rrbk_compact_launch<4, true>(
+          d_A, ld, d_keys, d_weights, m, k, d_sums, stream, dry_run, true);
+      }
+      return;
+    }
   }
   if (!dry_run && output_bytes != 0) {
     RAFT_CUDA_TRY(cudaMemsetAsync(d_sums, 0, output_bytes, stream));
