@@ -17,8 +17,45 @@ SPDX-License-Identifier: Apache-2.0
 
 The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 136.9 µs versus 26.0 µs upstream.
 
+<!-- round12-components -->
+
+A separate four-round experiment rotated upstream, the eleventh build and the twelfth build over all 20 changed cuVS shapes. Each arm ran 80 repetitions per shape. At 1,000 uniform keys and 4 columns, weighted FP32 took 32.70 µs, versus 39.17 µs in the eleventh build and 34.34 µs upstream. At 1,000 uniform keys and 1 column, weighted FP64 took 43.60 µs, versus 67.86 µs in the eleventh build and 53.89 µs upstream. At 10,000 uniform keys and 16 columns, weighted FP32 took 129.36 µs, versus 154.48 µs in the eleventh build and 27.26 µs upstream. [Integrated and isolated medians](results/gb300-2026-12-03/round12-changed-cases.csv) · [All counterbalanced samples](results/gb300-2026-12-03/round12-changed-cases.zip) · [Reviewed PR and fork heatmap](results/gb300-2026-12-03/round12-cuvs-reviewed-focus.png)
+
+The independent CPU oracle matched all 760,000 changed FP32 outputs after rounding each product to FP32 and rounding the exact sum once. Against the exact mathematical products, the largest absolute error was 0.4979 times FP32 epsilon times the sum of absolute products. The forced-allocation-failure fixture also checked every output at 10,000 keys and 16 columns for both weighting modes. [Native arrays, per-shape errors, fixtures and checker](results/gb300-2026-12-03/round12-fp32-accuracy.zip)
+
+A GB300 control tested one native FP32 vector atomic per four features by routing each sign pattern to one of 16 nonnegative fixed-point planes per shard. At 10,000 uniform keys and 16 weighted columns, the dense control took 33.30 µs. One and two shards took 63.79 and 65.73 µs, including the clears, scatter and certificate, with exact replay and allocation outside the timed interval. Upstream took 27.26 µs in the separate unprofiled sweep. A second shard reduced saturation from 8,726 to 89 cells in the uniform case. With weighted Zipf labels the two-shard control still flagged 708,453 rows at keys needing exact replay and took 316.75 µs before that replay. All 160 pattern observations matched the CPU model and Ada fingerprints. [Raw timings, source, CPU model and build manifest](results/gb300-2026-12-03/fp32-sign-pattern-red4.zip)
+
+<!-- end-round12-components -->
+
+<!-- post12-fixtures -->
+Separate native tests exercised signed wrap corrections, partial sums, interval certification and failed allocations in seven experimental kernels. Each fixture is paired with its compiled header and binary hash. [GB300 edge tests](results/gb300-2026-12-03/round13-exploratory-edge-fixtures.zip)
+
+<!-- round12-recheck -->
+Four fresh, order-balanced rounds repeated all 25 cases initially above 1.06× upstream. The pooled medians exceeded the 10% limit for 0 of 0 rechecked cuML reductions, 21 of 22 cuVS reductions and 0 of 3 balanced fits. [Per-round medians](results/gb300-2026-12-03/round12-recheck-medians.csv) · [Fresh samples](results/gb300-2026-12-03/round12-recheck-samples.csv.gz)
+
 <!-- round12-direct-checks -->
 The twelfth build produced the same fingerprints on the GB300 and Ada for all 752 reductions. The Ada materialized 720 inputs and generated the remaining 32 full-size inputs on demand. The native unit build passed 80 tests. All 752 native reductions matched their sweep fingerprint in five additional byte-for-byte comparisons. The twelfth build also reproduced the complete centroid arrays over three fits at all 25 shapes on the GB300. [Numerical checks and exact test source](results/gb300-2026-12-03/round12-direct-checks.zip)
+
+### FP64 C1 q52 accuracy and broad inputs
+
+R12 uses a two-word integer certificate for the narrow FP64 C1 reset route. The integer sum is invariant to atomic order. For each accepted cell, the final rounded result has absolute error at most `eps * sum(abs(p_i))` against the exact sum of individually rounded input products `p_i`, where `eps = 2^-52`. For accepted cells with ordinary weighted products, the bound against the mathematical product sum is `(1.5 + eps/2) * eps * sum(abs(a_i*w_i))`. Rejected cells replay with exact integer exponent bins. The unweighted broad-input guard deterministically selects a three-limb accumulator for encodable mixed exponents. All unsampled exceptions still trigger complete replay for their keys. [Arithmetic proof, per-element data, exact oracle, and source](results/gb300-2026-12-03/round12-q52-accuracy.zip)
+
+The final modular snapshot produced the same 16,000 binary64 words on GB300 and RTX 1000 Ada Generation Laptop GPU across all 16 million-row cases. The harness also checked three timed repetitions per case against that device's warm-up byte for byte. Across all output cells, 10,511 matched the correctly rounded mathematical sum and 12,064 matched the correctly rounded sum of individually rounded products. The 99th-percentile and maximum normalized errors against the mathematical sum were 0.440435 and 0.890179 in units of `eps * sum(abs(a_i*w_i))`. Neither product interpretation exceeded its bound. The two unweighted mixed-power cases selected three-limb accumulation. [Per-case results](results/gb300-2026-12-03/round12-q52-accuracy-cases.csv)
+
+On the official GB300 lattice sweep, final R12 measured 47.10 and 42.37 µs for unweighted and weighted uniform, against 53.73 and 53.89 µs upstream. Zipf measured 73.02 and 102.37 µs, against 322.70 and 323.81 µs upstream. [Official R12 medians](results/gb300-2026-12-03/round12-medians.csv)
+
+The rows below are GB300 ablations at 1M rows, 1,000 keys and one column. Each comparison uses its own matched baseline and 10 timed repetitions per arm. The final R12 snapshot combines the measured broad guard and weighted dense replay.
+
+| Input | Labels | Upstream | R11 | q52 before this change | q52 isolate after change |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Unweighted mixed power | Uniform | 53.17 µs | 69.28 µs | 109.68 µs | 78.69 µs |
+| Unweighted mixed power | Zipf | 324.22 µs | 266.18 µs | 344.96 µs | 288.40 µs |
+| Weighted mixed power | Uniform | 53.89 µs | 10,095.06 µs | 2,482.40 µs | 151.87 µs |
+| Weighted mixed power | Zipf | 322.21 µs | 15,344.58 µs | 6,088.18 µs | 343.22 µs |
+| Weighted wide power | Uniform | 53.89 µs | 10,077.26 µs | 2,470.67 µs | 142.30 µs |
+| Weighted wide power | Zipf | 324.11 µs | 13,209.76 µs | 4,003.46 µs | 297.92 µs |
+
+Uniform mixed and wide weighted data still cost 2.6–2.8× the corresponding upstream time in the matched isolates. The final modular verifier measured 155.78 and 143.84 µs for those cases over three samples in its separate run. Dense weighted replay requires 972,015 bytes of caller workspace at 1,000 keys, including alignment. The implementation caps dense replay workspace at 1 MiB and uses the same exact arithmetic with sparse replay if the workspace cap or the resource prevents a dense allocation. Public native fixtures checked dense replay, compact-RMM fallback, caller spans, and captured graph replay in both weighting modes. [Matched timing medians](results/gb300-2026-12-03/round12-q52-family-timings.csv)
 
 ## Eleventh full sweep
 
@@ -226,7 +263,16 @@ The fixed modular code matched all 80 public-API oracle cases on both the GB300 
 
 ## Nsight kernel measurements
 
-The archive includes 39 GB300 scenarios with original Nsight Systems and Compute reports and their CSV exports. Times in this section come from instrumented captures. The heatmap gates use independent, unprofiled CUDA-event timings. [Native reports with SHA-256 manifest](results/gb300-2026-12-03/nsight-reports.tar.gz) · [Systems breakdown](results/gb300-2026-12-03/nsight-systems-summary.csv) · [Compute counters](results/gb300-2026-12-03/nsight-compute-summary.csv)
+At 1,000 uniform keys and 4 weighted FP32 columns, the independent end-to-end median was 32.83 µs against 33.97 µs upstream. Systems measured 19.55 versus 28.90 µs of GPU kernel activity.
+
+At 1,000 uniform keys and 1 weighted FP64 column, the independent end-to-end median was 42.37 µs against 53.89 µs upstream. Systems measured 34.98 versus 48.32 µs of GPU kernel activity.
+
+At 10,000 uniform keys and 16 weighted FP32 columns, the independent end-to-end median was 132.69 µs against 27.20 µs upstream. Systems measured 59.42 versus 21.79 µs of GPU kernel activity. Compute measured 41.41 versus 20.77 µs in the main kernels, and 1.84 versus 3.56 TB/s of DRAM traffic. It counted 32.37 million executed warp instructions for the round-twelve kernel and 10.25 million upstream. DRAM reads were 74.58 MB versus 72.65 MB. Systems recorded 11.52 MB of device clears for the round-twelve path and 0.64 MB upstream. The capture retains paired instruction, scheduler, stall, memory and launch counters. [Round 12 profiles, GPU stages, counters and exact build manifest](results/gb300-2026-12-03/nsight-round12-matched.zip)
+
+<!-- round12-instrumented-timeline -->
+In the matched weighted 16-column Systems traces, the four fork kernels and two clears totaled 64.256 µs of GPU activity versus 23.072 µs upstream. The allocator call fell between the two clears. Instrumentation increased the measured end-to-end event interval to 3,941.216 µs on the fork and 749.056 µs upstream, so those trace gaps cannot quantify allocation overhead in the unprofiled 132.688 and 27.200 µs timings. [Event timeline, query and allocator controls](results/gb300-2026-12-03/round12-weighted-c16-timeline.zip)
+
+The archive includes 45 GB300 scenarios with original Nsight Systems and Compute reports and their CSV exports. Times in this section come from instrumented captures. The heatmap gates use independent, unprofiled CUDA-event timings. [Native reports with SHA-256 manifest](results/gb300-2026-12-03/nsight-reports.tar.gz) · [Systems breakdown](results/gb300-2026-12-03/nsight-systems-summary.csv) · [Compute counters](results/gb300-2026-12-03/nsight-compute-summary.csv)
 
 At 10,000 keys and four weighted FP64 columns, upstream launched one scatter kernel. Systems measured 18.08 µs and Compute measured 2.37 TB/s of DRAM traffic on uniform keys. At 64 weighted FP32 columns the third-sweep CSR gather alone took 75.4 µs, with another 65.0 µs across the sort, offset, scan and input-preparation kernels. Compute measured 3.83 TB/s in the gather. The paired unprofiled upstream time at this width is about 74 µs. Improving only the host allocation would leave the gather and sorting work on the GPU.
 
@@ -335,7 +381,7 @@ The shared row-list implementation in commit `cb296de5` met the limit in 18 of 2
 
 Nsight Systems counted 672 short row-list reductions in the 1,000-cluster, 768-feature fit. Their combined GPU time was 43.64 ms, or 25.2% of kernel time. The fused nearest-neighbor kernel accounted for 48.1%. Nsight Compute measured one row-list launch at 69.86 µs, 56 registers per thread, 15.8% achieved warp occupancy and 1.42 TB/s of DRAM traffic. The unprofiled fit and reduction timings determine performance-gate status. [Nsight Systems kernel and API summaries](results/gb300-2026-12-03/nsys.csv) · [Nsight Compute counters and units](results/gb300-2026-12-03/ncu.csv)
 
-The ablation archive contains unprofiled samples and exact source patches for 257 measured kernel variants. Each patch was reapplied to the recorded base commit and its SHA-256 checked against the compiled header. It includes the full 512-case small-key sweep. Across 724 variant, run and shape combinations tested on both devices, independent RTX 1000 Ada fingerprints matched the GB300 warm-up and final output. [Ablation data and source patches](results/gb300-2026-12-03/ablations.zip) · [Paired cross-device fingerprints](results/gb300-2026-12-03/ablation-cross-device.csv)
+The ablation archive contains unprofiled samples and exact source patches for 301 measured kernel variants. Each patch was reapplied to the recorded base commit and its SHA-256 checked against the compiled header. It includes the full 512-case small-key sweep. Across 724 variant, run and shape combinations tested on both devices, independent RTX 1000 Ada fingerprints matched the GB300 warm-up and final output. [Ablation data and source patches](results/gb300-2026-12-03/ablations.zip) · [Paired cross-device fingerprints](results/gb300-2026-12-03/ablation-cross-device.csv)
 
 ## Second full sweep, December 3
 
