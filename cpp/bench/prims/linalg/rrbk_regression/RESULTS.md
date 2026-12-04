@@ -23,6 +23,29 @@ The segmented and CSR paths now map every invalid label to the sentinel `nkeys` 
 
 On four adversarial 64-column inputs, GB300 and Ada produced identical bytes on three runs each. Against the exact sum of rounded products, the fixed-order floating-point fold still had 7–69 disagreements per case involving infinity or NaN, after ignoring NaN payload differences. It also lost a surviving subnormal after cancellation and rounded a value just above a midpoint down. [Directed tests, source, matched GPU results and numerical oracle](results/gb300-2026-12-03/round14-sorted-correctness.zip)
 
+### Targeted FP32 and FP64 experiments
+
+Twenty-seven GB300 pilot runs collected 29,120 timings from 47 compiled arms, including the controls. They compare different accumulator widths, per-key grouping and scratch layouts on subsets of the cuVS grid. Each row in the medians table identifies the upstream median from the same run and whether an independent rounded-product reference was available. [Per-case medians, raw timings, complete source headers and build hashes](results/gb300-2026-12-03/round14-reduction-pilots.zip)
+
+An FP64 one-column experiment used a vector atomic update with bounded counters and exact replay. All 320,000 output words matched between the GB300, Ada and the independent CPU oracle. With 10,000 uniform keys and weights, both two- and four-shard versions took 37.41 µs against 35.33 µs for the previous fork and 23.38 µs upstream. Both also slowed down on Zipf keys. [Independent oracle, source, output arrays and raw timings](results/gb300-2026-12-03/dp52-charged4-evidence.zip)
+
+For FP64 at 1,000 keys and 16 columns, merging the exponent survey with scatter removed a 43.168 µs kernel on mixed-exponent inputs and a 46.944 µs kernel on wide-exponent inputs in Systems. All ten timed input families and shapes matched the rounded-product reference for every experimental arm. The fused version with stream-ordered allocation brought the six broad cases within 10% of R13, but the ordinary weighted uniform median rose from 106.080 µs in the original indexed experiment to 159.968 µs. [Matched controls and six native Systems traces, summarized by kernel and host API](results/gb300-2026-12-03/fp64-c16-r14-r14b-evidence.zip)
+
+### Register-prefetched row gathers
+
+Each kernel consumed a precomputed key-to-row index and accumulated rounded q41 units. Seven versions varied the block size, vector width, lookahead or L2 prefetch. The control used direct loads. The benchmark rotated all eight arms through twenty cold-cache samples on twelve input shapes and compared the entire output after every invocation.
+
+| Keys | Columns | Weighted direct control, µs | Fastest weighted register version, µs |
+|---:|---:|---:|---:|
+| 1,000 | 4 | 26.048 | 16.176 |
+| 1,000 | 16 | 49.344 | 36.608 |
+| 1,000 | 64 | 141.952 | 124.240 |
+| 10,000 | 4 | 32.784 | 24.480 |
+| 10,000 | 16 | 52.864 | 44.672 |
+| 10,000 | 64 | 120.592 | 118.336 |
+
+These isolated times exclude building the index, allocation and replay of inputs outside the fixed-point range. At 10,000 keys and 16 columns the fastest weighted gather alone took 44.672 µs, compared with about 27 µs for the complete upstream call. [All 1,920 timings, source and binary hash](results/gb300-2026-12-03/register-gather-gb300.zip)
+
 ## Isolated FP64 16-column sweep
 
 **755/777 cases met the 10% upstream limit.** This build keeps the original RAFT calling convention and adds indexed exact replay for the 1,000-key, 16-column FP64 reductions. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round14-dpc16-medians.csv) · [All timings](results/gb300-2026-12-03/round14-dpc16-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round14-dpc16-build.zip)
