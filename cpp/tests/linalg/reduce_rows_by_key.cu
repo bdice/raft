@@ -2054,5 +2054,49 @@ TEST(ReduceRowsByKey, FP64ThreeLimbCarriesAndMixedReplay)
   }
 }
 
+TEST(ReduceRowsByKey, SortedPathsIgnoreOutOfRangeLabels)
+{
+  raft::resources handle;
+  auto stream = resource::get_cuda_stream(handle);
+  constexpr int64_t columns = 4;
+  for (int64_t key_count : {4, 5}) {
+    for (bool empty : {false, true}) {
+      std::vector<int64_t> labels = {-1, key_count, (int64_t{1} << 32) + 1, key_count + 1};
+      if (!empty) { labels.insert(labels.end(), {0, 1, key_count - 1, 1}); }
+      const auto rows = static_cast<int64_t>(labels.size());
+      std::vector<float> input(rows * columns);
+      std::vector<float> expected(key_count * columns, 0.0f);
+      for (int64_t r = 0; r < rows; ++r) {
+        for (int64_t c = 0; c < columns; ++c) {
+          input[r * columns + c] = static_cast<float>(r + c + 1);
+          if (labels[r] >= 0 && labels[r] < key_count) {
+            expected[labels[r] * columns + c] += input[r * columns + c];
+          }
+        }
+      }
+      rmm::device_uvector<float> values(input.size(), stream), sums(expected.size(), stream);
+      rmm::device_uvector<int64_t> keys(labels.size(), stream);
+      raft::update_device(values.data(), input.data(), input.size(), stream);
+      raft::update_device(keys.data(), labels.data(), labels.size(), stream);
+      const float* weights = nullptr;
+      for (bool segmented : {true, false}) {
+        RAFT_CUDA_TRY(cudaMemsetAsync(sums.data(), 0, sums.size() * sizeof(float), stream.get()));
+        if (segmented) {
+          detail::rrbk_seg(values.data(), columns, keys.data(), weights, rows, columns, key_count,
+                           sums.data(), stream.get(), false);
+        } else {
+          detail::rrbk_csr(values.data(), columns, keys.data(), weights, rows, columns, key_count,
+                           sums.data(), stream.get(), false);
+        }
+        std::vector<float> actual(expected.size());
+        raft::update_host(actual.data(), sums.data(), actual.size(), stream);
+        resource::sync_stream(handle);
+        EXPECT_EQ(expected, actual) << "keys=" << key_count << " empty=" << empty
+                                    << " segmented=" << segmented;
+      }
+    }
+  }
+}
+
 }  // end namespace linalg
 }  // end namespace raft

@@ -5,6 +5,24 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Sorted-label fix
+
+**756/777 cases met the 10% upstream limit.** This build maps invalid labels to a sentinel before the segmented and CSR sorts. It retains the R13 arithmetic for valid labels. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round14-sorted-medians.csv) · [All timings](results/gb300-2026-12-03/round14-sorted-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round14-sorted-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round14-sorted-cuml.png) | 511/512 | 0.721× | 1.140× | [Ada and GB10](results/gb300-2026-12-03/round14-sorted-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round14-sorted-cuvs.png) | 220/240 | 0.691× | 4.486× | [Ada and GB10](results/gb300-2026-12-03/round14-sorted-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round14-sorted-training.png) | 25/25 | 0.915× | 1.045× | [B100 and H100](results/gb300-2026-12-03/round14-sorted-training.png) |
+
+The largest slowdown was the weighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 125.2 µs versus 27.9 µs upstream.
+
+### Out-of-range row labels and extreme FP32 inputs
+
+The segmented and CSR paths now map every invalid label to the sentinel `nkeys` before narrowing it to 32 bits. The radix sort includes that sentinel when the key count is a power of two. The new test covers negative labels, 64-bit labels whose low bits name a valid key, empty groups, and all-invalid inputs for both sorted paths. All 83 unit tests passed on GB300 and Ada.
+
+On four adversarial 64-column inputs, GB300 and Ada produced identical bytes on three runs each. Against the exact sum of rounded products, the fixed-order floating-point fold still had 7–69 disagreements per case involving infinity or NaN, after ignoring NaN payload differences. It also lost a surviving subnormal after cancellation and rounded a value just above a midpoint down. [Directed tests, source, matched GPU results and numerical oracle](results/gb300-2026-12-03/round14-sorted-correctness.zip)
+
 ## Isolated FP64 16-column sweep
 
 **755/777 cases met the 10% upstream limit.** This build keeps the original RAFT calling convention and adds indexed exact replay for the 1,000-key, 16-column FP64 reductions. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round14-dpc16-medians.csv) · [All timings](results/gb300-2026-12-03/round14-dpc16-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round14-dpc16-build.zip)

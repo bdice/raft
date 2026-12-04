@@ -1857,12 +1857,12 @@ constexpr int64_t kSegMaxRowsPerKey = 56;
 constexpr int64_t kSegMaxCols       = 128;
 constexpr int64_t kSegMaxKeys       = 100000;
 
-/** Number of bits needed to represent every key in [0, nkeys). */
+/** Sort valid keys and the sentinel nkeys into distinct radix buckets. */
 template <typename IdxT>
 int rrbk_key_bits(IdxT nkeys)
 {
   int end_bit = 1;
-  while (end_bit < 32 && (IdxT{1} << end_bit) < nkeys) {
+  while (end_bit < 32 && (uint64_t{1} << end_bit) <= static_cast<uint64_t>(nkeys)) {
     ++end_bit;
   }
   return end_bit;
@@ -1871,12 +1871,16 @@ int rrbk_key_bits(IdxT nkeys)
 template <typename KeysIteratorT, typename IdxT>
 RAFT_KERNEL rrbk_sort_input_kernel(KeysIteratorT d_keys,
                                    IdxT nrows,
+                                   IdxT nkeys,
                                    uint32_t* keys,
                                    uint32_t* row_ids)
 {
   const IdxT i = static_cast<IdxT>(blockIdx.x) * blockDim.x + threadIdx.x;
   if (i < nrows) {
-    keys[i]    = static_cast<uint32_t>(d_keys[i]);
+    // Every out-of-range label sorts after the valid rows, including labels
+    // whose low 32 bits coincide with a valid key.
+    const auto label = static_cast<uint64_t>(d_keys[i]);
+    keys[i] = static_cast<uint32_t>(label < static_cast<uint64_t>(nkeys) ? label : nkeys);
     row_ids[i] = static_cast<uint32_t>(i);
   }
 }
@@ -2237,6 +2241,7 @@ void rrbk_seg(const float* d_A,
                       rrbk_sort_input_kernel<KeysIteratorT, IdxT>,
                       d_keys,
                       nrows,
+                      nkeys,
                       keys_db.Current(),
                       row_ids_db.Current());
   if (!dry_run) {
@@ -2702,6 +2707,7 @@ void rrbk_csr(DataIteratorT d_A,
                         rrbk_sort_input_kernel<KeysIteratorT, IdxT>,
                         d_keys + batch_start,
                         n_batch_rows,
+                        nkeys,
                         keys_db.Current(),
                         row_ids_db.Current());
     if (!dry_run) {
