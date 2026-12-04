@@ -9,6 +9,7 @@
 #include "reduce_rows_by_key_certified.cuh"
 #include "reduce_rows_by_key_fixed_residual.cuh"
 #include "reduce_rows_by_key_fp32_c64_bounded.cuh"
+#include "reduce_rows_by_key_fp32_c64_replay.cuh"
 #include "reduce_rows_by_key_fp32_four.cuh"
 #include "reduce_rows_by_key_fp32_hot_directory.cuh"
 #include "reduce_rows_by_key_fp64_c16_indexed.cuh"
@@ -2851,16 +2852,38 @@ void rrbk_csr(DataIteratorT d_A,
   const auto key_bytes       = sizeof(SortedKey) * batch_rows;
   const auto keys_offset     = reserve(key_bytes);
   const auto keys_alt_offset = reserve(key_bytes);
+  const auto plan            = Bounded ? rrbk_make_bins_plan(nrows) : rrbk_bins_plan{};
+  const bool compact_replay  = Bounded && nrows / nkeys >= 512;
+  std::size_t marked_offset = 0, repaired_offset = 0, clear_begin = 0, clear_end = 0;
+  if (compact_replay) {
+    // After building sorted offsets, the compact replay can reuse both key buffers.
+    // Extend that region if its last heavy slot, masks and counters need more space.
+    const auto heavy_slots =
+      static_cast<std::size_t>(ceildiv<IdxT>(batch_rows, rrbk_c64_bounded::heavy_rows));
+    const auto heavy_bytes = heavy_slots * ncols * plan.nbins * sizeof(rrbk_c64_bounded::word);
+    clear_begin            = keys_offset;
+    marked_offset          = clear_begin + heavy_bytes;
+    repaired_offset        = marked_offset + 2 * sizeof(unsigned) * nkeys;
+    clear_end              = repaired_offset + heavy_slots * sizeof(unsigned);
+    scratch_bytes          = std::max(scratch_bytes, clear_end);
+  }
   const auto rows_offset     = reserve(row_bytes);
   const auto rows_alt_offset = reserve(row_bytes);
   const auto bounds_offset   = reserve(sizeof(IdxT) * (nkeys + 1));
   const auto counts_offset   = reserve(sizeof(uint64_t) * (nkeys + 1));
   const auto scan_offset     = reserve(sizeof(uint64_t) * (nkeys + 1));
-  const auto plan            = Bounded ? rrbk_make_bins_plan(nrows) : rrbk_bins_plan{};
-  const auto partial_bytes = Bounded ? sizeof(rrbk_c64_bounded::word) * plan.nbins : sizeof(SumsT);
+  const auto partial_bytes =
+    sizeof(rrbk_csr_partial_t<Bounded, SumsT>) * (Bounded && !compact_replay ? plan.nbins : 1);
   const auto partials_offset = reserve(partial_bytes * max_parts * ncols);
-  const auto marked_offset   = reserve(Bounded ? 2 * sizeof(unsigned) * nkeys : 0);
-  const auto repaired_offset = reserve(Bounded ? sizeof(unsigned) * nkeys : 0);
+  if constexpr (Bounded) {
+    if (!compact_replay) {
+      // Chunked replay reuses the fast partials for exact bins and has per-key counters.
+      marked_offset   = reserve(2 * sizeof(unsigned) * nkeys);
+      repaired_offset = reserve(sizeof(unsigned) * nkeys);
+      clear_begin     = marked_offset;
+      clear_end       = repaired_offset + sizeof(unsigned) * nkeys;
+    }
+  }
   const auto counters_offset = reserve(sizeof(unsigned) * nkeys * n_tiles);
   const auto tmp_offset      = reserve(std::max(sort_bytes, scan_bytes));
   rrbk_scratch_buffer storage(
@@ -2916,8 +2939,7 @@ void rrbk_csr(DataIteratorT d_A,
       auto* marked   = reinterpret_cast<unsigned*>(scratch + marked_offset);
       auto* repaired = reinterpret_cast<unsigned*>(scratch + repaired_offset);
       if (!dry_run) {
-        RAFT_CUDA_TRY(cudaMemsetAsync(
-          marked, 0, repaired_offset - marked_offset + sizeof(unsigned) * nkeys, st));
+        RAFT_CUDA_TRY(cudaMemsetAsync(scratch + clear_begin, 0, clear_end - clear_begin, st));
       }
       auto launch = [&]<bool Weighted, int VecLen>() {
         rrbk_csr_launch<VecLen, 16, DataIteratorT, WeightT, SumsT, IdxT, true, Weighted>(
@@ -2953,26 +2975,49 @@ void rrbk_csr(DataIteratorT d_A,
         weighted.template operator()<1>();
       }
 
-      // The fast partials have expired. Reuse their storage for the exact bins.
-      const auto max_items = static_cast<unsigned>(nkeys + ceildiv(n_batch_rows, chunk));
-      raft::launch_kernel(
-        {st, static_cast<std::size_t>(64 * plan.nbins) * sizeof(rrbk_c64_bounded::word), dry_run},
-        dim3(max_items),
-        dim3(256),
-        rrbk_csr_c64_repair<WeightT, IdxT>,
-        static_cast<const float*>(batch_A),
-        static_cast<int64_t>(lda),
-        batch_w,
-        static_cast<const uint32_t*>(row_ids_db.Current()),
-        static_cast<const IdxT*>(off),
-        static_cast<const uint64_t*>(cnt_off),
-        nkeys,
-        chunk,
-        static_cast<const unsigned*>(marked),
-        repaired,
-        partials,
-        plan,
-        d_sums);
+      if (compact_replay) {
+        const auto light_blocks = ceildiv<IdxT>(nkeys, rrbk_c64_bounded::light_group);
+        const auto heavy_blocks = ceildiv<IdxT>(n_batch_rows, rrbk_c64_bounded::heavy_tile);
+        raft::launch_kernel(
+          {st,
+           static_cast<std::size_t>(ncols * plan.nbins) * sizeof(rrbk_c64_bounded::word),
+           dry_run},
+          dim3(static_cast<unsigned>(light_blocks + heavy_blocks)),
+          dim3(256),
+          rrbk_c64_bounded::compact_replay<WeightT, IdxT>,
+          static_cast<const float*>(batch_A),
+          static_cast<int64_t>(lda),
+          batch_w,
+          static_cast<const uint32_t*>(row_ids_db.Current()),
+          static_cast<const IdxT*>(off),
+          static_cast<unsigned>(nkeys),
+          static_cast<const unsigned*>(marked),
+          repaired,
+          reinterpret_cast<rrbk_c64_bounded::word*>(scratch + keys_offset),
+          plan,
+          d_sums);
+      } else {
+        // The fast partials have expired. Reuse their storage for the exact bins.
+        const auto max_items = static_cast<unsigned>(nkeys + ceildiv(n_batch_rows, chunk));
+        raft::launch_kernel(
+          {st, static_cast<std::size_t>(64 * plan.nbins) * sizeof(rrbk_c64_bounded::word), dry_run},
+          dim3(max_items),
+          dim3(256),
+          rrbk_csr_c64_repair<WeightT, IdxT>,
+          static_cast<const float*>(batch_A),
+          static_cast<int64_t>(lda),
+          batch_w,
+          static_cast<const uint32_t*>(row_ids_db.Current()),
+          static_cast<const IdxT*>(off),
+          static_cast<const uint64_t*>(cnt_off),
+          nkeys,
+          chunk,
+          static_cast<const unsigned*>(marked),
+          repaired,
+          partials,
+          plan,
+          d_sums);
+      }
     } else {
       auto launch = [&](auto vec_len) {
         constexpr int VecLen = decltype(vec_len)::value;
