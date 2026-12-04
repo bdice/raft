@@ -670,6 +670,27 @@ TEST(ReduceRowsByKey, ShortGroupedRowsPreserveEmptyKeysAcrossTiles)
   }
 }
 
+TEST(ReduceRowsByKey, SingleTileRowListsResetEmptyAndOccupiedKeys)
+{
+  constexpr int rows = 129, columns = 131, keys = 257;
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle);
+  rmm::device_uvector<float> data(rows * columns, stream), sums(keys * columns, stream);
+  rmm::device_uvector<uint32_t> labels(rows, stream);
+  std::vector<float> input(data.size(), 1.0f), output(sums.size(), -3.0f);
+  std::vector<uint32_t> host_labels(rows, keys - 1);
+  raft::update_device(data.data(), input.data(), input.size(), stream);
+  raft::update_device(labels.data(), host_labels.data(), host_labels.size(), stream);
+  raft::update_device(sums.data(), output.data(), output.size(), stream);
+  reduce_rows_by_key(data.data(), columns, labels.data(), static_cast<char*>(nullptr),
+                     rows, columns, keys, sums.data(), stream.get(), true);
+  raft::update_host(output.data(), sums.data(), output.size(), stream);
+  resource::sync_stream(handle);
+  std::vector<float> expected(sums.size(), 0.0f);
+  std::fill_n(expected.end() - columns, columns, static_cast<float>(rows));
+  EXPECT_EQ(std::memcmp(output.data(), expected.data(), output.size() * sizeof(float)), 0);
+}
+
 TEST(ReduceRowsByKey, FourColumnExactRoundingAcrossInputLayouts)
 {
   constexpr int columns = 4;

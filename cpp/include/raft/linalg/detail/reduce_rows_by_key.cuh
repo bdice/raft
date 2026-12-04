@@ -1797,7 +1797,8 @@ RAFT_KERNEL rrbk_short_listed_kernel(DataIteratorT data,
                                      IdxT rows,
                                      IdxT columns,
                                      IdxT keys,
-                                     float* sums)
+                                     float* sums,
+                                     bool reset)
 {
   // A warp stores the first key from the front and the second from the back.
   // Each input row matches at most one key, so the lists cannot overlap.
@@ -1904,10 +1905,9 @@ RAFT_KERNEL rrbk_short_listed_kernel(DataIteratorT data,
   __syncthreads();
   if (key >= keys || row_warp != 0 || row_group != 0) { return; }
   const int first = key_slot * kShortGroupedWarpsPerKey;
-  if (!(warp_present[first] || warp_present[first + 1] || warp_present[first + 2] ||
-        warp_present[first + 3])) {
-    return;
-  }
+  const bool present = warp_present[first] || warp_present[first + 1] || warp_present[first + 2] ||
+                       warp_present[first + 3];
+  if (!present && !reset) { return; }
 #pragma unroll
   for (int c = 0; c < kShortGroupedVector; ++c) {
     if (column + c < columns) {
@@ -1915,7 +1915,7 @@ RAFT_KERNEL rrbk_short_listed_kernel(DataIteratorT data,
       const float b =
         __fadd_rn(warp_sums[first + 2][c][col_lane], warp_sums[first + 3][c][col_lane]);
       const IdxT out = key * columns + column + c;
-      sums[out]      = __fadd_rn(sums[out], __fadd_rn(a, b));
+      sums[out]      = __fadd_rn(reset ? 0.0f : sums[out], __fadd_rn(a, b));
     }
   }
 }
@@ -1930,14 +1930,17 @@ bool rrbk_try_short_grouped(DataIteratorT data,
                             IdxT keys,
                             SumsT* sums,
                             cudaStream_t stream,
-                            bool dry_run)
+                            bool dry_run,
+                            bool reset)
 {
   if constexpr (!std::is_same_v<SumsT, float>) {
     return false;
   } else {
     // Bound repeated label scans and cap the two bitsets at 16 KiB per block.
-    if (rows <= 4096 || rows > 65536 || columns < 128 || columns > 4096 || keys < 16 ||
-        keys > 256 || rows * keys > 4 * 1024 * 1024) {
+    const bool single_tile = rows <= kListedTileRows;
+    if (rows < 128 || rows > 65536 || (single_tile && weights != nullptr) ||
+        columns < 128 || columns > 4096 || keys < 16 || keys > (single_tile ? 512 : 256) ||
+        rows * keys > 4 * 1024 * 1024) {
       return false;
     }
     const IdxT words = ceildiv<IdxT>(rows, WarpSize);
@@ -1946,6 +1949,9 @@ bool rrbk_try_short_grouped(DataIteratorT data,
       constexpr int column_lanes = decltype(lanes)::value;
       constexpr int vectors = decltype(vecs)::value;
       constexpr int tile = column_lanes * vectors * kShortGroupedVector;
+      if (reset && !dry_run) {
+        RAFT_CUDA_TRY(cudaMemsetAsync(sums, 0, sizeof(float) * keys * columns, stream));
+      }
       raft::launch_kernel({stream, shared_bytes, dry_run},
                           dim3(static_cast<uint32_t>(ceildiv<IdxT>(columns, tile)),
                                static_cast<uint32_t>(ceildiv<IdxT>(keys, kShortGroupedKeys))),
@@ -1985,7 +1991,8 @@ bool rrbk_try_short_grouped(DataIteratorT data,
                           rows,
                           columns,
                           keys,
-                          sums);
+                          sums,
+                          reset);
     };
     auto dispatch = [&](auto aligned) {
       if (weights == nullptr) {
@@ -2043,7 +2050,6 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
                "Too many keys");
   // IdxT may be unsigned or 32-bit; all paths index with int64_t.
   const int64_t m = nrows, n = ncols, k = nkeys, ld = lda;
-  if (rrbk_try_short_grouped(d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run)) { return; }
   // On wide FP32 input, a column-tiled private reduction rereads keys and weights
   // for each tile. The sorted row path amortizes the sort over the full matrix.
   const bool wide_float = std::is_same_v<SumsT, float> && m >= 65'536 && n >= 512 && k <= 128;
@@ -2148,6 +2154,19 @@ void reduce_rows_by_key(const DataIteratorT d_A,
     "Floating weight type is broader than the sum type. Instead of silently casting down the "
     "weight precision, we throw an error here.");
 
+  if (rrbk_try_short_grouped(d_A,
+                             static_cast<int64_t>(lda),
+                             d_keys,
+                             d_weights,
+                             static_cast<int64_t>(nrows),
+                             static_cast<int64_t>(ncols),
+                             static_cast<int64_t>(nkeys),
+                             d_sums,
+                             stream,
+                             dry_run,
+                             reset_sums)) {
+    return;
+  }
   if (reset_sums && !dry_run) {
     RAFT_CUDA_TRY(cudaMemsetAsync(d_sums, 0, ncols * nkeys * sizeof(SumsT), stream));
   }
