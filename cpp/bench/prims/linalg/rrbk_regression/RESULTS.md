@@ -5,6 +5,21 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Twelfth full sweep
+
+**755/777 cases met the 10% upstream limit.** This build combines FP32 reset and finalization for eligible one- and four-column reductions, prefetches 16-column updates and uses an integer accuracy certificate for FP64 at one column. All timings use the original allocator-backed API. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round12-medians.csv) · [All timings](results/gb300-2026-12-03/round12-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round12-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round12-cuml.png) | 512/512 | 0.720× | 1.053× | [Ada and GB10](results/gb300-2026-12-03/round12-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round12-cuvs.png) | 219/240 | 0.713× | 5.264× | [Ada and GB10](results/gb300-2026-12-03/round12-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round12-training.png) | 24/25 | 0.925× | 1.149× | [B100 and H100](results/gb300-2026-12-03/round12-training.png) |
+
+The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 136.9 µs versus 26.0 µs upstream.
+
+<!-- round12-direct-checks -->
+The twelfth build produced the same fingerprints on the GB300 and Ada for all 752 reductions. The Ada materialized 720 inputs and generated the remaining 32 full-size inputs on demand. The native unit build passed 80 tests. All 752 native reductions matched their sweep fingerprint in five additional byte-for-byte comparisons. The twelfth build also reproduced the complete centroid arrays over three fits at all 25 shapes on the GB300. [Numerical checks and exact test source](results/gb300-2026-12-03/round12-direct-checks.zip)
+
 ## Eleventh full sweep
 
 **753/777 cases met the 10% upstream limit.** This build samples frequent FP32 keys for 16-column reductions, gathers weighted 256-column rows in a fixed order and shortens FP64 integer rounding. Every timing uses the original allocator-backed API. RAFT also exposes the optional caller-owned workspace through a separately named function that preserves legacy function-pointer deduction. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round11-medians.csv) · [All timings](results/gb300-2026-12-03/round11-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round11-build.zip)
