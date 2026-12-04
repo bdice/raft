@@ -223,6 +223,10 @@ def main():
     )
     parser.add_argument("--candidate", default="pr")
     parser.add_argument("--include-reviewed", action="store_true")
+    parser.add_argument(
+        "--all-review-gpus", action="store_true",
+        help="show both historical GPUs from the review beside the measured results",
+    )
     parser.add_argument("--agreement", type=Path)
     args = parser.parse_args()
     if args.timings is None:
@@ -246,6 +250,8 @@ def main():
         panels[f"{args.reference_gpu} review reference"] = REFERENCE[
             args.reference_gpu
         ]
+        if args.all_review_gpus:
+            panels.update({f"{gpu} review reference": values for gpu, values in REFERENCE.items()})
         render(
             panels,
             "Balanced k-means training · Colossus and review",

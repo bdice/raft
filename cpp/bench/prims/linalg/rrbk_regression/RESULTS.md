@@ -13,7 +13,7 @@ The first combined implementation exceeded the 10% time budget in **343 of 777 c
 |---|---:|---:|---:|---:|
 | [cuML reduction](results/gb300-2026-12-03/initial-cuml.png) | 512 | 249 | 0.898× | 1.789× |
 | [cuVS reduction](results/gb300-2026-12-03/initial-cuvs.png) | 240 | 82 | 1.013× | 13.308× |
-| [Balanced training and B100 review](results/gb300-2026-12-03/initial-training.png) | 25 | 12 | 1.142× | 1.934× |
+| [Balanced training and B100/H100 review](results/gb300-2026-12-03/initial-training.png) | 25 | 12 | 1.142× | 1.934× |
 
 Independent GB300 comparisons used 20 cold-cache samples per variant and case. At 10,000 keys and four columns, the weighted FP32 uniform case took 224 µs on the previous fork, 181 µs with just the bin layout, 166 µs with just aligned vector loads, and 201 µs with both. Weighted Zipf at the same shape took 197, 286, 450 and 807 µs respectively. Upstream took 19 µs uniform and 224 µs Zipf. Both FP32 changes together made the skewed case substantially slower.
 
@@ -22,6 +22,12 @@ For weighted FP64 at 10,000 keys and four columns, uniform keys took 791 µs wit
 On the weighted FP32 Zipf case at 10,000 keys and four columns, Nsight Systems measured 674 µs in the vectorized bin updates and 5.7 µs in finalization. Nsight Compute measured 83% achieved warp occupancy, 36.1 GB/s of DRAM traffic and L2 throughput of 2.43% of peak averaged across instances, with the busiest instance at 82.0%. The distribution across L2 instances is consistent with many resident warps contending on very few counter addresses.
 
 On the GB300, the first combined implementation produced bit-identical centroids for three complete fits at every training shape. Reduction outputs matched a separate native build on an RTX 1000 Ada (`sm_89`) for all 56 sampled combinations of shape, precision, distribution, and weighting. [Training repeatability](results/gb300-2026-12-03/initial-training-repeatability.csv) · [Cross-device reduction fingerprints](results/gb300-2026-12-03/initial-cross-device-digests.csv)
+
+### Follow-up RAFT kernels
+
+Selecting the existing sorted-row path for wide FP32 matrices at 10 keys and 3,072 columns reduced the weighted uniform median from 4.70 ms on the previous fork to 2.19 ms, versus 2.46 ms upstream. The weighted Zipf case fell from 4.73 to 2.23 ms, versus 2.52 ms upstream. These are direct one-million-row reductions. [Wide dispatch](https://github.com/bdice/raft/commit/fc8a6f5d)
+
+The short-row reduction constructs per-key row masks in shared memory and gathers the matching rows in a fixed order. It brought the 10,000-cluster, 3,072-feature fit from 1.53 s on the previous fork to 710 ms, versus 697 ms upstream. The 1,000-cluster, 768-feature fit improved from 474 to 279 ms, versus 201 ms upstream. At 10,000 clusters and 128 features it improved from 408 to 301 ms, versus 232 ms upstream. Seven of the 12 targeted training cases still exceeded the per-case budget. Each timing is the median of five full fits. [Short-row implementation](https://github.com/bdice/raft/commit/8b69f955) · [Paired fit and wide-reduction ablations](results/gb300-2026-12-03/fit-and-wide-ablation-medians.csv)
 
 ## Previous three-way comparison
 
