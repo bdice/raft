@@ -45,6 +45,17 @@ python plot_reduction.py timings.csv cuvs.png --grid cuvs --candidate candidate 
 
 Set `CUDA_ARCH` to the device's actual compute capability, formatted for `nvcc`, and set `BENCHMARK_CUDA_HOST_COMPILER` if `nvcc` requires a specific host compiler. Compare time ratios per case against the same-device upstream baseline. A ratio over 1.10 fails the performance gate. Recheck borderline cases with fresh paired samples before accepting a change. Review ratios are historic speedups from different GPUs and appear alongside the new training results as context.
 
+## FP64 input distributions
+
+The published reduction grids generate FP64 matrix entries in `[-1, 1)` on a `2^-52` lattice. To measure how exact accumulators handle fully populated mantissas or a wider exponent range, invoke the reduction driver with `--fp64-input`. The seed, key distribution, weights and timing protocol are the same as in the grid runs.
+
+```bash
+./build/reduction-candidate double uniform unweighted 1000000 10000 4 20 3208 \
+    --fp64-input full_mantissa --verify
+```
+
+`full_mantissa` samples all 52 fraction bits with sub-unit magnitudes. `mixed_power` and `wide_power` use the same fraction bits and sample exponents from −40 to 16 and −1000 to 1000, respectively. Compare these stress cases separately from the published grids. Use the default `lattice` input to reproduce the historical heatmaps.
+
 ## Profiling
 
 Profile selected cases in a separate invocation with one measured repetition. The two profilers use CUDA profiler API markers to exclude initialization and warm-up. Choose the kernel regex after reading the Nsight Systems summary. Preserve raw reports separately from the unprofiled timing CSV.

@@ -27,9 +27,11 @@ On RTX 1000 Ada, the fixed modular code matched all 80 public-API oracle cases. 
 
 ## Nsight kernel measurements
 
-The archive includes 11 GB300 scenarios with original Nsight Systems and Compute reports and their CSV exports. Times in this section come from instrumented captures. The heatmap gates use independent, unprofiled CUDA-event timings. [Native reports with SHA-256 manifest](results/gb300-2026-12-03/nsight-reports.tar.gz) · [Systems breakdown](results/gb300-2026-12-03/nsight-systems-summary.csv) · [Compute counters](results/gb300-2026-12-03/nsight-compute-summary.csv)
+The archive includes 18 GB300 scenarios with original Nsight Systems and Compute reports and their CSV exports. Times in this section come from instrumented captures. The heatmap gates use independent, unprofiled CUDA-event timings. [Native reports with SHA-256 manifest](results/gb300-2026-12-03/nsight-reports.tar.gz) · [Systems breakdown](results/gb300-2026-12-03/nsight-systems-summary.csv) · [Compute counters](results/gb300-2026-12-03/nsight-compute-summary.csv)
 
 At 10,000 keys and four weighted FP64 columns, upstream launched one scatter kernel. Systems measured 18.08 µs and Compute measured 2.37 TB/s of DRAM traffic on uniform keys. At 64 weighted FP32 columns the third-sweep CSR gather alone took 75.4 µs, with another 65.0 µs across the sort, offset, scan and input-preparation kernels. Compute measured 3.83 TB/s in the gather. The paired unprofiled upstream time at this width is about 74 µs. Improving only the host allocation would leave the gather and sorting work on the GPU.
+
+At 10,000 keys and four weighted FP32 columns, the original four-column bin scatter took 674.3 µs on Zipf labels. Its busiest L2 partition reached 82.0% of peak throughput while the partition average was 2.43% and DRAM traffic was 36.1 GB/s. These counters are consistent with many updates targeting a few hot cells. Compact bins reduced the scatter to 131.5 µs on Zipf. On uniform keys, the compensated four-column prototype took 36.2 µs in its accumulation kernel. The upstream scatter took 13.7 µs in Systems and the paired upstream reduction took about 19 µs end to end.
 
 ## Third full sweep, December 3
 

@@ -22,6 +22,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
@@ -53,6 +54,26 @@ __global__ void evict_cache(uint64_t* data, uint64_t count, uint64_t generation)
   for (auto index = uint64_t{blockIdx.x} * blockDim.x + threadIdx.x; index < count;
        index += stride) {
     data[index] = index ^ generation;
+  }
+}
+
+enum class fp64_input { lattice, full_mantissa, mixed_power, wide_power };
+
+__global__ void fill_fp64_stress(double* data, uint64_t count, uint64_t seed, fp64_input family)
+{
+  const auto stride = uint64_t{blockDim.x} * gridDim.x;
+  for (auto index = uint64_t{blockIdx.x} * blockDim.x + threadIdx.x; index < count;
+       index += stride) {
+    const auto bits     = mix(index + seed);
+    const auto selector = mix(index + seed + 0x37cdab5e64396112ULL);
+    // full_mantissa approximates uniform magnitudes below 1 while retaining
+    // all 52 fraction bits. The other families sample binary exponents uniformly.
+    int exponent = -1 - min(32, __clzll(selector));
+    if (family == fp64_input::mixed_power) { exponent = static_cast<int>(selector % 57) - 40; }
+    if (family == fp64_input::wide_power) { exponent = static_cast<int>(selector % 2001) - 1000; }
+    const auto sign_and_fraction = bits & 0x800fffffffffffffULL;
+    data[index] =
+      __longlong_as_double(sign_and_fraction | (static_cast<uint64_t>(1023 + exponent) << 52));
   }
 }
 
@@ -112,7 +133,8 @@ void run(int64_t rows,
          uint64_t seed,
          bool zipf,
          bool weighted,
-         bool verify_repetitions)
+         bool verify_repetitions,
+         fp64_input family = fp64_input::lattice)
 {
   raft::resources handle;
   auto stream      = raft::resource::get_cuda_stream(handle);
@@ -135,7 +157,13 @@ void run(int64_t rows,
                                 rows * sizeof(uint32_t),
                                 cudaMemcpyHostToDevice,
                                 cuda_stream));
-  fill_input<<<4096, 256, 0, cuda_stream>>>(input.data(), input.size(), seed, false);
+  if (family == fp64_input::lattice) {
+    fill_input<<<4096, 256, 0, cuda_stream>>>(input.data(), input.size(), seed, false);
+  } else if constexpr (std::is_same_v<T, double>) {
+    fill_fp64_stress<<<4096, 256, 0, cuda_stream>>>(input.data(), input.size(), seed, family);
+  } else {
+    throw std::invalid_argument("FP64 input families require a double matrix");
+  }
   if (weighted) {
     fill_input<<<4096, 256, 0, cuda_stream>>>(weights.data(), weights.size(), seed ^ 0x8765, true);
   }
@@ -336,14 +364,37 @@ int main(int argc, char** argv)
       verify();
       return 0;
     }
-    const bool verify_repetitions = argc == 10 && std::string(argv[9]) == "--verify";
-    if (argc != 9 && !verify_repetitions) {
+    if (argc < 9) {
       std::fprintf(stderr,
                    "usage: reduction verify | float|double uniform|zipf weighted|unweighted ROWS "
-                   "KEYS COLUMNS REPEATS SEED [--verify]\n");
+                   "KEYS COLUMNS REPEATS SEED [--verify] "
+                   "[--fp64-input lattice|full_mantissa|mixed_power|wide_power]\n");
       return 2;
     }
     std::string dtype = argv[1], distribution = argv[2], weighting = argv[3];
+    bool verify_repetitions = false;
+    fp64_input family       = fp64_input::lattice;
+    for (int i = 9; i < argc; ++i) {
+      const std::string_view key(argv[i]);
+      if (key == "--verify") {
+        verify_repetitions = true;
+      } else if (key == "--fp64-input" && dtype == "double" && i + 1 < argc) {
+        const std::string_view name(argv[++i]);
+        if (name == "lattice") {
+          family = fp64_input::lattice;
+        } else if (name == "full_mantissa") {
+          family = fp64_input::full_mantissa;
+        } else if (name == "mixed_power") {
+          family = fp64_input::mixed_power;
+        } else if (name == "wide_power") {
+          family = fp64_input::wide_power;
+        } else {
+          throw std::invalid_argument("Unknown FP64 input family: " + std::string(name));
+        }
+      } else {
+        throw std::invalid_argument("Invalid reduction option: " + std::string(key));
+      }
+    }
     auto rows    = std::stoll(argv[4]);
     auto keys    = std::stoll(argv[5]);
     auto columns = std::stoll(argv[6]);
@@ -361,8 +412,15 @@ int main(int argc, char** argv)
       run<float>(rows, keys, columns, repeats, seed, distribution == "zipf", weighting == "weighted",
                  verify_repetitions);
     } else {
-      run<double>(rows, keys, columns, repeats, seed, distribution == "zipf", weighting == "weighted",
-                  verify_repetitions);
+      run<double>(rows,
+                  keys,
+                  columns,
+                  repeats,
+                  seed,
+                  distribution == "zipf",
+                  weighting == "weighted",
+                  verify_repetitions,
+                  family);
     }
   } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());

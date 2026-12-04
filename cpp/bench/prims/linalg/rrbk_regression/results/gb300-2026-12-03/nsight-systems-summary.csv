@@ -1,9 +1,37 @@
 scenario,category,name,invocations,total_ns,median_ns,percent_of_category
+base-double-10000x1-uniform,kernel,sum_rows_by_key_kernel_rowmajor_elementwise,1,18304,18304.0,100.0
+base-double-10000x1-uniform,CUDA API,cudaEventRecord_ptsz,2,357410,178705.0,37.6
+base-double-10000x1-uniform,CUDA API,cudaMemsetAsync_ptsz,1,297634,297634.0,31.3
+base-double-10000x1-uniform,CUDA API,cudaLaunchKernelExC_ptsz,1,222946,222946.0,23.4
+base-double-10000x1-uniform,CUDA API,cudaEventSynchronize,1,72929,72929.0,7.7
 base-double-10000x4-uniform,kernel,sum_rows_by_key_kernel_rowmajor_elementwise,1,18080,18080.0,100.0
 base-double-10000x4-uniform,CUDA API,cudaMemsetAsync_ptsz,1,293026,293026.0,43.1
 base-double-10000x4-uniform,CUDA API,cudaLaunchKernelExC_ptsz,1,164353,164353.0,24.2
 base-double-10000x4-uniform,CUDA API,cudaEventRecord_ptsz,2,162689,81344.5,23.9
 base-double-10000x4-uniform,CUDA API,cudaEventSynchronize,1,59489,59489.0,8.8
+base-float-10000x4-uniform,kernel,sum_rows_by_key_kernel_rowmajor_elementwise,1,13696,13696.0,100.0
+base-float-10000x4-uniform,CUDA API,cudaLaunchKernelExC_ptsz,1,280706,280706.0,34.0
+base-float-10000x4-uniform,CUDA API,cudaMemsetAsync_ptsz,1,256514,256514.0,31.1
+base-float-10000x4-uniform,CUDA API,cudaEventRecord_ptsz,2,227841,113920.5,27.6
+base-float-10000x4-uniform,CUDA API,cudaEventSynchronize,1,60161,60161.0,7.3
+dp-bounded-double-10000x1-uniform,kernel,scatter,1,20896,20896.0,90.3
+dp-bounded-double-10000x1-uniform,kernel,finish,1,2240,2240.0,9.7
+dp-bounded-double-10000x1-uniform,CUDA API,cudaMemsetAsync_ptsz,2,537764,268882.0,33.0
+dp-bounded-double-10000x1-uniform,CUDA API,cudaLaunchKernel_ptsz,2,449124,224562.0,27.6
+dp-bounded-double-10000x1-uniform,CUDA API,cudaEventRecord_ptsz,2,245762,122881.0,15.1
+dp-bounded-double-10000x1-uniform,CUDA API,cudaMalloc,1,174914,174914.0,10.7
+dp-bounded-double-10000x1-uniform,CUDA API,cudaFree,1,154177,154177.0,9.5
+dp-bounded-double-10000x1-uniform,CUDA API,cudaEventSynchronize,1,50848,50848.0,3.1
+dp-bounded-double-10000x1-uniform,CUDA API,cuKernelGetName,2,17600,8800.0,1.1
+dp-bounded-double-10000x4-uniform,kernel,scatter,1,47648,47648.0,93.9
+dp-bounded-double-10000x4-uniform,kernel,finish,1,3072,3072.0,6.1
+dp-bounded-double-10000x4-uniform,CUDA API,cudaMemsetAsync_ptsz,2,445027,222513.5,47.1
+dp-bounded-double-10000x4-uniform,CUDA API,cudaLaunchKernel_ptsz,2,186658,93329.0,19.8
+dp-bounded-double-10000x4-uniform,CUDA API,cudaEventRecord_ptsz,2,127745,63872.5,13.5
+dp-bounded-double-10000x4-uniform,CUDA API,cudaMalloc,1,72897,72897.0,7.7
+dp-bounded-double-10000x4-uniform,CUDA API,cudaFree,1,68993,68993.0,7.3
+dp-bounded-double-10000x4-uniform,CUDA API,cudaEventSynchronize,1,33856,33856.0,3.6
+dp-bounded-double-10000x4-uniform,CUDA API,cuKernelGetName,2,9280,4640.0,1.0
 dp-hot-small-double-10000x4-uniform,kernel,accumulate,1,137344,137344.0,96.3
 dp-hot-small-double-10000x4-uniform,kernel,finish_band,1,5216,5216.0,3.7
 dp-hot-small-double-10000x4-uniform,CUDA API,cudaMalloc,1,2623036,2623036.0,46.7
@@ -38,6 +66,15 @@ dp-resident16-double-10000x4-uniform,CUDA API,cudaLaunchKernel_ptsz,1,136545,136
 dp-resident16-double-10000x4-uniform,CUDA API,cudaEventSynchronize,1,70145,70145.0,5.7
 dp-resident16-double-10000x4-uniform,CUDA API,cudaOccupancyMaxActiveClusters,1,50464,50464.0,4.1
 dp-resident16-double-10000x4-uniform,CUDA API,cuKernelGetName,1,10720,10720.0,0.9
+dp-sixteen-bounded-double-10000x16-zipf,kernel,finish,1,11212709,11212709.0,92.2
+dp-sixteen-bounded-double-10000x16-zipf,kernel,scatter,1,950433,950433.0,7.8
+dp-sixteen-bounded-double-10000x16-zipf,CUDA API,cudaFree,1,12004026,12004026.0,94.8
+dp-sixteen-bounded-double-10000x16-zipf,CUDA API,cudaMemsetAsync_ptsz,2,246754,123377.0,1.9
+dp-sixteen-bounded-double-10000x16-zipf,CUDA API,cudaLaunchKernel_ptsz,2,198241,99120.5,1.6
+dp-sixteen-bounded-double-10000x16-zipf,CUDA API,cudaEventRecord_ptsz,2,100032,50016.0,0.8
+dp-sixteen-bounded-double-10000x16-zipf,CUDA API,cudaMalloc,1,92481,92481.0,0.7
+dp-sixteen-bounded-double-10000x16-zipf,CUDA API,cuKernelGetName,2,9281,4640.5,0.1
+dp-sixteen-bounded-double-10000x16-zipf,CUDA API,cudaEventSynchronize,1,7841,7841.0,0.1
 few-cluster-double-64x32-uniform,kernel,rrbk_priv_kernel,1,306016,306016.0,98.9
 few-cluster-double-64x32-uniform,kernel,rrbk_ordered_partials_kernel,1,3488,3488.0,1.1
 few-cluster-double-64x32-uniform,CUDA API,cudaMalloc,1,2090587,2090587.0,64.9
@@ -100,6 +137,14 @@ fp-seen-float-10000x4-zipf,CUDA API,cudaMemsetAsync_ptsz,2,605988,302994.0,9.7
 fp-seen-float-10000x4-zipf,CUDA API,cudaLaunchKernelExC_ptsz,3,470114,120640.0,7.5
 fp-seen-float-10000x4-zipf,CUDA API,cudaEventRecord_ptsz,2,179329,89664.5,2.9
 fp-seen-float-10000x4-zipf,CUDA API,cudaEventSynchronize,1,8864,8864.0,0.1
+fp4-comp-fast-float-10000x4-uniform,kernel,rrbk_comp_accumulate,1,36224,36224.0,91.8
+fp4-comp-fast-float-10000x4-uniform,kernel,rrbk_comp_finish,1,3232,3232.0,8.2
+fp4-comp-fast-float-10000x4-uniform,CUDA API,cudaMemsetAsync_ptsz,2,367460,183730.0,46.9
+fp4-comp-fast-float-10000x4-uniform,CUDA API,cudaLaunchKernelExC_ptsz,2,148513,74256.5,19.0
+fp4-comp-fast-float-10000x4-uniform,CUDA API,cudaEventRecord_ptsz,2,109825,54912.5,14.0
+fp4-comp-fast-float-10000x4-uniform,CUDA API,cudaMalloc,1,68097,68097.0,8.7
+fp4-comp-fast-float-10000x4-uniform,CUDA API,cudaFree,1,62848,62848.0,8.0
+fp4-comp-fast-float-10000x4-uniform,CUDA API,cudaEventSynchronize,1,26688,26688.0,3.4
 fp_resident-float-10000x4-uniform,kernel,rrbk_resident_clusters,1,115041,115041.0,98.4
 fp_resident-float-10000x4-uniform,kernel,rrbk_resident_rescue,1,1824,1824.0,1.6
 fp_resident-float-10000x4-uniform,CUDA API,cudaLaunchKernelExC_ptsz,2,578374,289187.0,59.3
@@ -107,6 +152,21 @@ fp_resident-float-10000x4-uniform,CUDA API,cudaEventRecord_ptsz,2,252354,126177.
 fp_resident-float-10000x4-uniform,CUDA API,cudaEventSynchronize,1,71904,71904.0,7.4
 fp_resident-float-10000x4-uniform,CUDA API,cudaOccupancyMaxActiveClusters,1,51137,51137.0,5.2
 fp_resident-float-10000x4-uniform,CUDA API,cudaStreamIsCapturing_ptsz,1,21440,21440.0,2.2
+round3b-double-10000x16-uniform,kernel,rrbk_csr_reduce_kernel,1,50528,50528.0,45.8
+round3b-double-10000x16-uniform,kernel,DeviceRadixSortOnesweepKernel,2,28768,14384.0,26.1
+round3b-double-10000x16-uniform,kernel,rrbk_csr_offsets_kernel,1,8640,8640.0,7.8
+round3b-double-10000x16-uniform,kernel,DeviceRadixSortHistogramKernel,1,6080,6080.0,5.5
+round3b-double-10000x16-uniform,kernel,rrbk_sort_input_kernel,1,5504,5504.0,5.0
+round3b-double-10000x16-uniform,kernel,DeviceScanKernel,1,4512,4512.0,4.1
+round3b-double-10000x16-uniform,kernel,DeviceRadixSortInitKernel,3,3680,1184.0,3.3
+round3b-double-10000x16-uniform,kernel,DeviceRadixSortExclusiveSumKernel,1,1504,1504.0,1.4
+round3b-double-10000x16-uniform,kernel,DeviceScanInitKernel,1,992,992.0,0.9
+round3b-double-10000x16-uniform,CUDA API,cudaMalloc,1,2839064,2839064.0,39.2
+round3b-double-10000x16-uniform,CUDA API,cudaFree,1,2442229,2442229.0,33.7
+round3b-double-10000x16-uniform,CUDA API,cudaLaunchKernelExC_ptsz,12,1347118,86433.0,18.6
+round3b-double-10000x16-uniform,CUDA API,cudaMemsetAsync_ptsz,1,280355,280355.0,3.9
+round3b-double-10000x16-uniform,CUDA API,cudaEventRecord_ptsz,2,274466,137233.0,3.8
+round3b-double-10000x16-uniform,CUDA API,cudaEventSynchronize,1,68481,68481.0,0.9
 round3b-float-10000x64-uniform,kernel,rrbk_csr_reduce_kernel,1,75359,75359.0,53.7
 round3b-float-10000x64-uniform,kernel,DeviceRadixSortOnesweepKernel,2,27392,13696.0,19.5
 round3b-float-10000x64-uniform,kernel,DeviceRadixSortInitKernel,3,11552,1344.0,8.2
