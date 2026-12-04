@@ -8,6 +8,7 @@
 #include "reduce_rows_by_key_bucket.cuh"
 #include "reduce_rows_by_key_certified.cuh"
 #include "reduce_rows_by_key_fixed_residual.cuh"
+#include "reduce_rows_by_key_fp32_c64_bounded.cuh"
 #include "reduce_rows_by_key_fp32_four.cuh"
 #include "reduce_rows_by_key_fp32_hot_directory.cuh"
 #include "reduce_rows_by_key_fp64_c16_indexed.cuh"
@@ -1869,19 +1870,16 @@ int rrbk_key_bits(IdxT nkeys)
   return end_bit;
 }
 
-template <typename KeysIteratorT, typename IdxT>
-RAFT_KERNEL rrbk_sort_input_kernel(KeysIteratorT d_keys,
-                                   IdxT nrows,
-                                   IdxT nkeys,
-                                   uint32_t* keys,
-                                   uint32_t* row_ids)
+template <typename KeysIteratorT, typename IdxT, typename SortedKey = uint32_t>
+RAFT_KERNEL rrbk_sort_input_kernel(
+  KeysIteratorT d_keys, IdxT nrows, IdxT nkeys, SortedKey* keys, uint32_t* row_ids)
 {
   const IdxT i = static_cast<IdxT>(blockIdx.x) * blockDim.x + threadIdx.x;
   if (i < nrows) {
     // Every out-of-range label sorts after the valid rows, including labels
     // whose low 32 bits coincide with a valid key.
     const auto label = static_cast<uint64_t>(d_keys[i]);
-    keys[i] = static_cast<uint32_t>(label < static_cast<uint64_t>(nkeys) ? label : nkeys);
+    keys[i]          = static_cast<SortedKey>(label < static_cast<uint64_t>(nkeys) ? label : nkeys);
     row_ids[i] = static_cast<uint32_t>(i);
   }
 }
@@ -2318,8 +2316,8 @@ constexpr uint32_t kCsrBlock     = 128;
  * needs partial slots, packed as (items << 32 | slots) so a single exclusive scan yields both
  * offsets. Also resets the per-(key, tile) completion counters.
  */
-template <typename IdxT>
-RAFT_KERNEL rrbk_csr_offsets_kernel(const uint32_t* s_keys,
+template <typename IdxT, typename SortedKey = uint32_t>
+RAFT_KERNEL rrbk_csr_offsets_kernel(const SortedKey* s_keys,
                                     IdxT n,
                                     IdxT nkeys,
                                     IdxT chunk,
@@ -2378,43 +2376,19 @@ DI void rrbk_load(DataIteratorT d_A, IdxT idx, bool valid, SumsT (&v)[VecLen])
   }
 }
 
-/**
- * A group of g lanes (lc column lanes x g / lc row lanes) reduces one (item, column tile), where an
- * item is a fixed `chunk`-row slice of one key's sorted rows. Row lanes take rows at a fixed stride
- * and are combined by a fixed shuffle tree. Single-item keys add their result to the output
- * directly; multi-item keys write a partial, and the last item to finish (counted with an integer
- * atomic) adds all partials in item order.
- */
-template <int VecLen,
-          int kVecs,
-          typename DataIteratorT,
-          typename WeightT,
-          typename SumsT,
-          typename IdxT>
-RAFT_KERNEL rrbk_csr_reduce_kernel(DataIteratorT d_A,
-                                   IdxT lda,
-                                   const WeightT* d_weights,
-                                   const uint32_t* d_row_ids,
-                                   const IdxT* off,
-                                   const uint64_t* cnt_off,
-                                   IdxT nkeys,
-                                   IdxT ncols,
-                                   IdxT chunk,
-                                   int lc,
-                                   int g,
-                                   IdxT n_tiles,
-                                   SumsT* partials,
-                                   unsigned* counters,
-                                   SumsT* d_sums)
+template <bool Bounded, typename SumsT>
+using rrbk_csr_partial_t = std::conditional_t<Bounded, rrbk_c64_bounded::word, SumsT>;
+
+template <typename IdxT>
+struct rrbk_csr_item {
+  IdxT key, part, parts, begin, end;
+};
+
+template <typename IdxT>
+DI rrbk_csr_item<IdxT> rrbk_csr_locate_item(
+  IdxT item, const uint64_t* cnt_off, const IdxT* off, IdxT nkeys, IdxT chunk)
 {
-  const IdxT worker = (static_cast<IdxT>(blockIdx.x) * blockDim.x + threadIdx.x) / g;
-  const IdxT item   = worker / n_tiles;
-  const IdxT tile   = worker % n_tiles;
-  auto item_off     = [&](IdxT k) { return static_cast<IdxT>(cnt_off[k] >> 32); };
-  if (item >= item_off(nkeys)) { return; }
-  const int lane_in_warp = laneId();
-  const int lane         = lane_in_warp % g;
-  const unsigned mask    = g == WarpSize ? 0xffffffffu : ((1u << g) - 1u) << (lane_in_warp - lane);
+  auto item_off = [&](IdxT k) { return static_cast<IdxT>(cnt_off[k] >> 32); };
   IdxT lo = 0, hi = nkeys + 1;  // key = last k with item_off(k) <= item
   while (lo < hi) {
     const IdxT mid = (lo + hi) / 2;
@@ -2429,12 +2403,85 @@ RAFT_KERNEL rrbk_csr_reduce_kernel(DataIteratorT d_A,
   const IdxT nitems = item_off(key + 1) - item_off(key);
   const IdxT r0     = off[key] + j * chunk;
   const IdxT r1     = std::min<IdxT>(r0 + chunk, off[key + 1]);
+  return {key, j, nitems, r0, r1};
+}
+
+/**
+ * A group of g lanes (lc column lanes x g / lc row lanes) reduces one (item, column tile), where an
+ * item is a fixed `chunk`-row slice of one key's sorted rows. Row lanes take rows at a fixed stride
+ * and are combined by a fixed shuffle tree. Single-item keys add their result to the output
+ * directly; multi-item keys write a partial, and the last item to finish (counted with an integer
+ * atomic) adds all partials in item order.
+ */
+template <int VecLen,
+          int kVecs,
+          typename DataIteratorT,
+          typename WeightT,
+          typename SumsT,
+          typename IdxT,
+          bool Bounded  = false,
+          bool Weighted = false>
+RAFT_KERNEL rrbk_csr_reduce_kernel(DataIteratorT d_A,
+                                   IdxT lda,
+                                   const WeightT* d_weights,
+                                   const uint32_t* d_row_ids,
+                                   const IdxT* off,
+                                   const uint64_t* cnt_off,
+                                   IdxT nkeys,
+                                   IdxT ncols,
+                                   IdxT chunk,
+                                   int lc,
+                                   int g,
+                                   IdxT n_tiles,
+                                   rrbk_csr_partial_t<Bounded, SumsT>* partials,
+                                   unsigned* counters,
+                                   SumsT* d_sums,
+                                   unsigned* marked)
+{
+  const IdxT worker = (static_cast<IdxT>(blockIdx.x) * blockDim.x + threadIdx.x) / g;
+  const IdxT item   = worker / n_tiles;
+  const IdxT tile   = worker % n_tiles;
+  auto item_off     = [&](IdxT k) { return static_cast<IdxT>(cnt_off[k] >> 32); };
+  if (item >= item_off(nkeys)) { return; }
+  const int lane_in_warp = laneId();
+  const int lane         = lane_in_warp % g;
+  const unsigned mask    = g == WarpSize ? 0xffffffffu : ((1u << g) - 1u) << (lane_in_warp - lane);
+  const auto span        = rrbk_csr_locate_item(item, cnt_off, off, nkeys, chunk);
+  const auto key         = span.key;
+  const auto j           = span.part;
+  const auto nitems      = span.parts;
+  const auto r0          = span.begin;
+  const auto r1          = span.end;
   const int c       = lane % lc;
   const int r       = lane / lc;
   const int lr      = g / lc;
   const IdxT col0   = tile * (kVecs * VecLen * lc) + c * VecLen;
 
-  SumsT acc[kVecs][VecLen] = {};
+  using Acc      = rrbk_csr_partial_t<Bounded, SumsT>;
+  unsigned count = 0;
+  float scale    = 0.0f;
+  bool finer     = false;
+  if constexpr (Bounded) {
+    count = static_cast<unsigned>(off[key + 1] - off[key]);
+    if constexpr (Weighted) {
+      if (count > rrbk_c64_bounded::count_mask) {
+        if (j == 0 && r == 0) {
+          for (int v = 0; v < kVecs; ++v) {
+            const auto col = col0 + v * VecLen * lc;
+            if (col < ncols) {
+              rrbk_c64_bounded::mark(marked, key * ncols + col, (1u << VecLen) - 1);
+            }
+          }
+        }
+        return;
+      }
+    }
+    finer = !Weighted || count < (1u << (rrbk_c64_bounded::count_bits - 1));
+    scale = finer ? 0x1p27f : 0x1p26f;
+  }
+
+  Acc acc[kVecs][VecLen] = {};
+  unsigned exceptional   = 0;
   for (IdxT i = r0 + r; i < r1; i += static_cast<IdxT>(lr) * kCsrRowsAhead) {
     SumsT a[kCsrRowsAhead][kVecs][VecLen];
     SumsT w[kCsrRowsAhead];
@@ -2443,13 +2490,35 @@ RAFT_KERNEL rrbk_csr_reduce_kernel(DataIteratorT d_A,
       const IdxT ii    = i + static_cast<IdxT>(u) * lr;
       const bool valid = ii < r1;
       const IdxT row   = valid ? static_cast<IdxT>(d_row_ids[ii]) : IdxT(0);
-      w[u]             = valid ? rrbk_weight<SumsT>(d_weights, row) : SumsT(0);
+      if constexpr (!Bounded || Weighted) {
+        w[u] = valid ? rrbk_weight<SumsT>(d_weights, row) : SumsT(0);
+      }
 #pragma unroll
       for (int v = 0; v < kVecs; ++v) {
         const IdxT col = col0 + v * VecLen * lc;
         rrbk_load<VecLen>(d_A, lda * row + col, valid && col < ncols, a[u][v]);
       }
     }
+    if constexpr (Bounded) {
+      static_assert(kCsrRowsAhead <= 8);
+#pragma unroll
+      for (int v = 0; v < kVecs; ++v) {
+#pragma unroll
+        for (int cc = 0; cc < VecLen; ++cc) {
+          int units     = 0;
+          unsigned good = 0;
+          bool bad      = false;
+#pragma unroll
+          for (int u = 0; u < kCsrRowsAhead; ++u) {
+            float product = a[u][v][cc];
+            if constexpr (Weighted) { product = __fmul_rn(product, w[u]); }
+            rrbk_c64_bounded::accumulate<Weighted>(product, scale, units, good, bad);
+          }
+          exceptional |= static_cast<unsigned>(bad) << (v * VecLen + cc);
+          acc[v][cc] += rrbk_c64_bounded::pack<Weighted>(units, good);
+        }
+      }
+    } else {
 #pragma unroll
     for (int u = 0; u < kCsrRowsAhead; ++u) {
 #pragma unroll
@@ -2458,6 +2527,17 @@ RAFT_KERNEL rrbk_csr_reduce_kernel(DataIteratorT d_A,
         for (int cc = 0; cc < VecLen; ++cc) {
           acc[v][cc] = rrbk_fma(a[u][v][cc], w[u], acc[v][cc]);
         }
+      }
+    }
+    }
+  }
+  if constexpr (Bounded) {
+    if (exceptional) {
+#pragma unroll
+      for (int v = 0; v < kVecs; ++v) {
+        const auto col  = col0 + v * VecLen * lc;
+        const auto bits = (exceptional >> (v * VecLen)) & ((1u << VecLen) - 1);
+        if (bits && col < ncols) { rrbk_c64_bounded::mark(marked, key * ncols + col, bits); }
       }
     }
   }
@@ -2480,7 +2560,13 @@ RAFT_KERNEL rrbk_csr_reduce_kernel(DataIteratorT d_A,
       if (col < ncols) {
 #pragma unroll
         for (int cc = 0; cc < VecLen; ++cc) {
-          d_sums[key * ncols + col + cc] += acc[v][cc];
+          const auto cell = key * ncols + col + cc;
+          if constexpr (Bounded) {
+            d_sums[cell] =
+              rrbk_c64_bounded::finish<Weighted>(acc[v][cc], count, finer, marked, cell);
+          } else {
+            d_sums[cell] += acc[v][cc];
+          }
         }
       }
     }
@@ -2515,7 +2601,7 @@ RAFT_KERNEL rrbk_csr_reduce_kernel(DataIteratorT d_A,
   __syncwarp(mask);
   // Four interleaved accumulators keep four loads in flight; they are added in a fixed order.
   constexpr int kCombine              = 4;
-  SumsT acc4[kCombine][kVecs][VecLen] = {};
+  Acc acc4[kCombine][kVecs][VecLen]   = {};
   for (IdxT jj = r; jj < nitems; jj += static_cast<IdxT>(lr) * kCombine) {
 #pragma unroll
     for (int q = 0; q < kCombine; ++q) {
@@ -2552,7 +2638,9 @@ template <int VecLen,
           typename DataIteratorT,
           typename WeightT,
           typename SumsT,
-          typename IdxT>
+          typename IdxT,
+          bool Bounded  = false,
+          bool Weighted = false>
 void rrbk_csr_launch(DataIteratorT d_A,
                      IdxT lda,
                      const WeightT* d_weights,
@@ -2565,11 +2653,12 @@ void rrbk_csr_launch(DataIteratorT d_A,
                      IdxT chunk,
                      int lc,
                      IdxT n_tiles,
-                     SumsT* partials,
+                     rrbk_csr_partial_t<Bounded, SumsT>* partials,
                      unsigned* counters,
                      SumsT* d_sums,
                      cudaStream_t st,
-                     bool dry_run)
+                     bool dry_run,
+                     unsigned* marked = nullptr)
 {
   constexpr int kVecs  = kLaneBytes / (VecLen * sizeof(SumsT));
   const IdxT max_items = nkeys + ceildiv<IdxT>(nrows, chunk);
@@ -2580,25 +2669,108 @@ void rrbk_csr_launch(DataIteratorT d_A,
     g *= 2;
   }
   const IdxT n_threads = max_items * n_tiles * g;
-  raft::launch_kernel({st, 0, dry_run},
-                      dim3(static_cast<uint32_t>(ceildiv<IdxT>(n_threads, IdxT{kCsrBlock}))),
-                      dim3(kCsrBlock),
-                      rrbk_csr_reduce_kernel<VecLen, kVecs, DataIteratorT, WeightT, SumsT, IdxT>,
-                      d_A,
-                      lda,
-                      d_weights,
-                      d_row_ids,
-                      off,
-                      cnt_off,
-                      nkeys,
-                      ncols,
-                      chunk,
-                      lc,
-                      g,
-                      n_tiles,
-                      partials,
-                      counters,
-                      d_sums);
+  raft::launch_kernel(
+    {st, 0, dry_run},
+    dim3(static_cast<uint32_t>(ceildiv<IdxT>(n_threads, IdxT{kCsrBlock}))),
+    dim3(kCsrBlock),
+    rrbk_csr_reduce_kernel<VecLen, kVecs, DataIteratorT, WeightT, SumsT, IdxT, Bounded, Weighted>,
+    d_A,
+    lda,
+    d_weights,
+    d_row_ids,
+    off,
+    cnt_off,
+    nkeys,
+    ncols,
+    chunk,
+    lc,
+    g,
+    n_tiles,
+    partials,
+    counters,
+    d_sums,
+    marked);
+}
+
+template <typename Weight, typename Idx>
+RAFT_KERNEL rrbk_csr_c64_repair(const float* data,
+                                int64_t stride,
+                                const Weight* weights,
+                                const uint32_t* ids,
+                                const Idx* offsets,
+                                const uint64_t* items,
+                                Idx keys,
+                                Idx chunk,
+                                const unsigned* marked,
+                                unsigned* completed,
+                                rrbk_c64_bounded::word* parts,
+                                rrbk_bins_plan plan,
+                                float* out)
+{
+  using word = rrbk_c64_bounded::word;
+  // Each marked cell is recomputed from its original rounded products.
+  constexpr unsigned C = 64;
+  const unsigned t = threadIdx.x, i = blockIdx.x, col = t % C;
+  if (i >= static_cast<unsigned>(items[keys] >> 32)) { return; }
+  __shared__ rrbk_csr_item<Idx> span;
+  __shared__ unsigned flags[2], final;
+  if (!t) {
+    span     = rrbk_csr_locate_item(static_cast<Idx>(i), items, offsets, keys, chunk);
+    flags[0] = marked[2 * span.key];
+    flags[1] = marked[2 * span.key + 1];
+  }
+  __syncthreads();
+  if (!(flags[0] | flags[1])) { return; }
+  extern __shared__ word bins[];
+  const unsigned words = C * plan.nbins;
+  for (unsigned x = t; x < words; x += blockDim.x) {
+    bins[x] = 0;
+  }
+  __syncthreads();
+  if (flags[col / 32] & (1u << (col % 32))) {
+    for (Idx p = span.begin + t / C; p < span.end; p += blockDim.x / C) {
+      const unsigned row = ids[p];
+      float v            = data[int64_t{row} * stride + col];
+      if (weights) { v = __fmul_rn(v, static_cast<float>(weights[row])); }
+      rrbk_add_bin(v, bins + col, C, static_cast<unsigned*>(nullptr), col, plan);
+    }
+  }
+  __syncthreads();
+  if (span.parts > 1) {
+    for (unsigned x = t; x < words; x += blockDim.x) {
+      parts[(static_cast<Idx>(items[span.key] & 0xffffffffu) + span.part) * words + x] = bins[x];
+    }
+    __syncthreads();
+    if (!t) {
+      cuda::atomic_ref<unsigned, cuda::thread_scope_device> counter(completed[span.key]);
+      final = counter.fetch_add(1, cuda::memory_order_acq_rel) == span.parts - 1;
+    }
+    __syncthreads();
+    if (!final) { return; }
+    for (unsigned x = t; x < words; x += blockDim.x) {
+      word sum         = 0;
+      unsigned special = 0;
+      for (unsigned j = 0; j < span.parts; ++j) {
+        auto v = parts[(static_cast<Idx>(items[span.key] & 0xffffffffu) + j) * words + x];
+        if (x >= words - C) {
+          special |= static_cast<unsigned>(v & 7u);
+          v &= ~word{7};
+        }
+        sum += v;
+      }
+      bins[x] = sum | special;
+    }
+    __syncthreads();
+  }
+  if (t < C && (flags[t / 32] & (1u << (t % 32)))) {
+    word raw[16]{};
+    for (int j = 0; j < plan.nbins - 1; ++j) {
+      raw[j] = bins[j * C + t];
+    }
+    const auto top        = bins[(plan.nbins - 1) * C + t];
+    raw[plan.nbins - 1]   = static_cast<word>(static_cast<long long>(top) >> 3);
+    out[span.key * C + t] = rrbk_compact_finish_raw(raw, top & 7u, 0.0f, plan);
+  }
 }
 
 /**
@@ -2606,7 +2778,8 @@ void rrbk_csr_launch(DataIteratorT d_A,
  * key's sorted rows are reduced in fixed `chunk`-row items whose partials are added in item order.
  * The chunk size depends only on the shape.
  */
-template <typename DataIteratorT,
+template <bool Bounded = false,
+          typename DataIteratorT,
           typename KeysIteratorT,
           typename WeightT,
           typename SumsT,
@@ -2622,6 +2795,7 @@ void rrbk_csr(DataIteratorT d_A,
               cudaStream_t st,
               bool dry_run)
 {
+  using SortedKey       = std::conditional_t<Bounded, uint16_t, uint32_t>;
   const IdxT batch_rows = std::min<IdxT>(nrows, kCsrBatchRows);
   IdxT chunk            = kCsrChunk;
   {
@@ -2633,7 +2807,7 @@ void rrbk_csr(DataIteratorT d_A,
       chunk /= 2;
     }
   }
-  cub::DoubleBuffer<uint32_t> keys_db(nullptr, nullptr);
+  cub::DoubleBuffer<SortedKey> keys_db(nullptr, nullptr);
   cub::DoubleBuffer<uint32_t> row_ids_db(nullptr, nullptr);
   const int end_bit      = rrbk_key_bits(nkeys);
   std::size_t sort_bytes = 0, scan_bytes = 0;
@@ -2674,38 +2848,43 @@ void rrbk_csr(DataIteratorT d_A,
     return offset;
   };
   const auto row_bytes       = sizeof(uint32_t) * batch_rows;
-  const auto keys_offset     = reserve(row_bytes);
-  const auto keys_alt_offset = reserve(row_bytes);
+  const auto key_bytes       = sizeof(SortedKey) * batch_rows;
+  const auto keys_offset     = reserve(key_bytes);
+  const auto keys_alt_offset = reserve(key_bytes);
   const auto rows_offset     = reserve(row_bytes);
   const auto rows_alt_offset = reserve(row_bytes);
   const auto bounds_offset   = reserve(sizeof(IdxT) * (nkeys + 1));
   const auto counts_offset   = reserve(sizeof(uint64_t) * (nkeys + 1));
   const auto scan_offset     = reserve(sizeof(uint64_t) * (nkeys + 1));
-  const auto partials_offset = reserve(sizeof(SumsT) * max_parts * ncols);
+  const auto plan            = Bounded ? rrbk_make_bins_plan(nrows) : rrbk_bins_plan{};
+  const auto partial_bytes = Bounded ? sizeof(rrbk_c64_bounded::word) * plan.nbins : sizeof(SumsT);
+  const auto partials_offset = reserve(partial_bytes * max_parts * ncols);
+  const auto marked_offset   = reserve(Bounded ? 2 * sizeof(unsigned) * nkeys : 0);
+  const auto repaired_offset = reserve(Bounded ? sizeof(unsigned) * nkeys : 0);
   const auto counters_offset = reserve(sizeof(unsigned) * nkeys * n_tiles);
   const auto tmp_offset      = reserve(std::max(sort_bytes, scan_bytes));
   rrbk_scratch_buffer storage(
     scratch_bytes, st, !dry_run && (ncols == 16 || ncols == 64) && nkeys >= 512);
   auto* scratch     = static_cast<char*>(storage.data());
-  auto* keys        = reinterpret_cast<uint32_t*>(scratch + keys_offset);
-  auto* keys_alt    = reinterpret_cast<uint32_t*>(scratch + keys_alt_offset);
+  auto* keys        = reinterpret_cast<SortedKey*>(scratch + keys_offset);
+  auto* keys_alt    = reinterpret_cast<SortedKey*>(scratch + keys_alt_offset);
   auto* row_ids     = reinterpret_cast<uint32_t*>(scratch + rows_offset);
   auto* row_ids_alt = reinterpret_cast<uint32_t*>(scratch + rows_alt_offset);
   auto* off         = reinterpret_cast<IdxT*>(scratch + bounds_offset);
   auto* cnt         = reinterpret_cast<uint64_t*>(scratch + counts_offset);
   auto* cnt_off     = reinterpret_cast<uint64_t*>(scratch + scan_offset);
-  auto* partials    = reinterpret_cast<SumsT*>(scratch + partials_offset);
+  auto* partials = reinterpret_cast<rrbk_csr_partial_t<Bounded, SumsT>*>(scratch + partials_offset);
   auto* counters    = reinterpret_cast<unsigned*>(scratch + counters_offset);
   auto* tmp         = scratch + tmp_offset;
 
   for (IdxT batch_start = 0; batch_start < nrows; batch_start += batch_rows) {
     const IdxT n_batch_rows = std::min<IdxT>(batch_rows, nrows - batch_start);
-    keys_db                 = cub::DoubleBuffer<uint32_t>(keys, keys_alt);
+    keys_db                 = cub::DoubleBuffer<SortedKey>(keys, keys_alt);
     row_ids_db              = cub::DoubleBuffer<uint32_t>(row_ids, row_ids_alt);
     raft::launch_kernel({st, 0, dry_run},
                         dim3(static_cast<uint32_t>(ceildiv<IdxT>(n_batch_rows, 256))),
                         dim3(256),
-                        rrbk_sort_input_kernel<KeysIteratorT, IdxT>,
+                        rrbk_sort_input_kernel<KeysIteratorT, IdxT, SortedKey>,
                         d_keys + batch_start,
                         n_batch_rows,
                         nkeys,
@@ -2718,8 +2897,8 @@ void rrbk_csr(DataIteratorT d_A,
     raft::launch_kernel({st, 0, dry_run},
                         dim3(static_cast<uint32_t>(ceildiv<IdxT>(nkeys + 1, 256))),
                         dim3(256),
-                        rrbk_csr_offsets_kernel<IdxT>,
-                        static_cast<const uint32_t*>(keys_db.Current()),
+                        rrbk_csr_offsets_kernel<IdxT, SortedKey>,
+                        static_cast<const SortedKey*>(keys_db.Current()),
                         n_batch_rows,
                         nkeys,
                         chunk,
@@ -2733,53 +2912,116 @@ void rrbk_csr(DataIteratorT d_A,
     }
     const auto batch_A     = d_A + batch_start * lda;
     const WeightT* batch_w = d_weights != nullptr ? d_weights + batch_start : nullptr;
-    auto launch            = [&](auto vec_len) {
-      constexpr int VecLen = decltype(vec_len)::value;
-      if (narrow_rows) {
-        rrbk_csr_launch<VecLen, 16>(batch_A,
-                                    lda,
-                                    batch_w,
-                                    row_ids_db.Current(),
-                                    off,
-                                    cnt_off,
-                                    n_batch_rows,
-                                    nkeys,
-                                    ncols,
-                                    chunk,
-                                    lc,
-                                    n_tiles,
-                                    partials,
-                                    counters,
-                                    d_sums,
-                                    st,
-                                    dry_run);
-      } else {
-        rrbk_csr_launch<VecLen, 32>(batch_A,
-                                    lda,
-                                    batch_w,
-                                    row_ids_db.Current(),
-                                    off,
-                                    cnt_off,
-                                    n_batch_rows,
-                                    nkeys,
-                                    ncols,
-                                    chunk,
-                                    lc,
-                                    n_tiles,
-                                    partials,
-                                    counters,
-                                    d_sums,
-                                    st,
-                                    dry_run);
+    if constexpr (Bounded) {
+      auto* marked   = reinterpret_cast<unsigned*>(scratch + marked_offset);
+      auto* repaired = reinterpret_cast<unsigned*>(scratch + repaired_offset);
+      if (!dry_run) {
+        RAFT_CUDA_TRY(cudaMemsetAsync(
+          marked, 0, repaired_offset - marked_offset + sizeof(unsigned) * nkeys, st));
       }
-    };
-    if constexpr (kIsPlainPointer) {
+      auto launch = [&]<bool Weighted, int VecLen>() {
+        rrbk_csr_launch<VecLen, 16, DataIteratorT, WeightT, SumsT, IdxT, true, Weighted>(
+          batch_A,
+          lda,
+          batch_w,
+          row_ids_db.Current(),
+          off,
+          cnt_off,
+          n_batch_rows,
+          nkeys,
+          ncols,
+          chunk,
+          lc,
+          n_tiles,
+          partials,
+          counters,
+          d_sums,
+          st,
+          dry_run,
+          marked);
+      };
+      auto weighted = [&]<int VecLen>() {
+        if (batch_w) {
+          launch.template operator()<true, VecLen>();
+        } else {
+          launch.template operator()<false, VecLen>();
+        }
+      };
       if (vectorized) {
-        launch(std::integral_constant<int, kVecLen>{});
-        continue;
+        weighted.template operator()<4>();
+      } else {
+        weighted.template operator()<1>();
       }
+
+      // The fast partials have expired. Reuse their storage for the exact bins.
+      const auto max_items = static_cast<unsigned>(nkeys + ceildiv(n_batch_rows, chunk));
+      raft::launch_kernel(
+        {st, static_cast<std::size_t>(64 * plan.nbins) * sizeof(rrbk_c64_bounded::word), dry_run},
+        dim3(max_items),
+        dim3(256),
+        rrbk_csr_c64_repair<WeightT, IdxT>,
+        static_cast<const float*>(batch_A),
+        static_cast<int64_t>(lda),
+        batch_w,
+        static_cast<const uint32_t*>(row_ids_db.Current()),
+        static_cast<const IdxT*>(off),
+        static_cast<const uint64_t*>(cnt_off),
+        nkeys,
+        chunk,
+        static_cast<const unsigned*>(marked),
+        repaired,
+        partials,
+        plan,
+        d_sums);
+    } else {
+      auto launch = [&](auto vec_len) {
+        constexpr int VecLen = decltype(vec_len)::value;
+        if (narrow_rows) {
+          rrbk_csr_launch<VecLen, 16>(batch_A,
+                                      lda,
+                                      batch_w,
+                                      row_ids_db.Current(),
+                                      off,
+                                      cnt_off,
+                                      n_batch_rows,
+                                      nkeys,
+                                      ncols,
+                                      chunk,
+                                      lc,
+                                      n_tiles,
+                                      partials,
+                                      counters,
+                                      d_sums,
+                                      st,
+                                      dry_run);
+        } else {
+          rrbk_csr_launch<VecLen, 32>(batch_A,
+                                      lda,
+                                      batch_w,
+                                      row_ids_db.Current(),
+                                      off,
+                                      cnt_off,
+                                      n_batch_rows,
+                                      nkeys,
+                                      ncols,
+                                      chunk,
+                                      lc,
+                                      n_tiles,
+                                      partials,
+                                      counters,
+                                      d_sums,
+                                      st,
+                                      dry_run);
+        }
+      };
+      if constexpr (kIsPlainPointer) {
+        if (vectorized) {
+          launch(std::integral_constant<int, kVecLen>{});
+          continue;
+        }
+      }
+      launch(std::integral_constant<int, 1>{});
     }
-    launch(std::integral_constant<int, 1>{});
   }
 }
 
@@ -3719,6 +3961,10 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
     constexpr bool kIsPlainPointer =
       std::is_same_v<DataIteratorT, const float*> || std::is_same_v<DataIteratorT, float*>;
     if constexpr (kIsPlainPointer) {
+      if (rrbk_c64_bounded::eligible(ld, m, n, k, reset_sums)) {
+        rrbk_csr<true>(d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run);
+        return;
+      }
       if (n <= kSegMaxCols && k <= kSegMaxKeys && m <= std::numeric_limits<int>::max() &&
           m < kSegMaxRowsPerKey * k) {
         rrbk_seg(
