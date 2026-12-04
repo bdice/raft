@@ -5,6 +5,18 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Narrow unweighted FP64 launch change
+
+**754/777 cases met the 10% upstream limit.** This isolated change clears the output and carry storage in one launch and uses a 128-block cooperative finalizer on the selected unweighted shapes. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round15-launch-medians.csv) · [All timings](results/gb300-2026-12-03/round15-launch-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round15-launch-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round15-launch-cuml.png) | 512/512 | 0.714× | 1.050× | [Ada and GB10](results/gb300-2026-12-03/round15-launch-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round15-launch-cuvs.png) | 218/240 | 0.690× | 3.768× | [Ada and GB10](results/gb300-2026-12-03/round15-launch-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round15-launch-training.png) | 24/25 | 0.907× | 1.133× | [B100 and H100](results/gb300-2026-12-03/round15-launch-training.png) |
+
+The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 95.0 µs versus 25.2 µs upstream.
+
 ## CUDA device-link fix
 
 **756/777 cases met the 10% upstream limit.** This sweep measures the corrected public CUDA headers alongside upstream using the original RAFT API. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round14-rdc-medians.csv) · [All timings](results/gb300-2026-12-03/round14-rdc-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round14-rdc-build.zip)
