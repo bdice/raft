@@ -7,50 +7,125 @@ SPDX-License-Identifier: Apache-2.0
 
 ## Current RAFT branch on GB300
 
-**757 of 777 cases met the 10% limit.** The branch uses the original RAFT reduction entry point and a pinned upstream control (`b74966fb`). The benchmark compares complete calls, including temporary allocations. Values above 1.10× exceed the limit. [Measured RAFT source](https://github.com/bdice/raft/commit/90f28e4a) · [Independent full-grid measurements of proposals 2 and 3](#independent-gb300-measurements-of-proposals-2-and-3)
+**757 of 777 cases met the 10% limit.** The branch uses the original RAFT reduction entry point and a pinned upstream control (`b74966fb`). The benchmark compares complete calls, including temporary allocations. Values above 1.10× exceed the limit. [Measured RAFT source](https://github.com/bdice/raft/commit/cb8b5813b56c8fddc8a3d20039f942790f350a20) · [Independent full-grid measurements of proposals 2 and 3](#independent-gb300-measurements-of-proposals-2-and-3)
 
 | Parameter grid | Within 10% | Worst time / upstream | Heatmaps versus the published review |
 |---|---:|---:|---|
-| [cuML reductions](results/gb300-2026-12-03/round16-bounded-recheck-cuml.png) | 512/512 | 1.054× | [Ada, GB10 and GB300](results/gb300-2026-12-03/round16-bounded-recheck-cuml-history.png) |
-| [cuVS reductions](results/gb300-2026-12-03/round16-bounded-recheck-cuvs.png) | 220/240 | 3.925× | [Ada, GB10 and GB300](results/gb300-2026-12-03/round16-bounded-recheck-cuvs-history.png) |
-| [Balanced k-means fits](results/gb300-2026-12-03/round16-bounded-recheck-training.png) | 25/25 | 1.069× | [H100, B100 and GB300](results/gb300-2026-12-03/round16-bounded-recheck-training.png) |
+| [cuML reductions](results/gb300-2026-12-03/round16-occ512-recheck-cuml.png) | 512/512 | 1.052× | [Ada, GB10 and GB300](results/gb300-2026-12-03/round16-occ512-recheck-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round16-occ512-recheck-cuvs.png) | 220/240 | 3.952× | [Ada, GB10 and GB300](results/gb300-2026-12-03/round16-occ512-recheck-cuvs-history.png) |
+| [Balanced k-means fits](results/gb300-2026-12-03/round16-occ512-recheck-training.png) | 25/25 | 1.062× | [H100, B100 and GB300](results/gb300-2026-12-03/round16-occ512-recheck-training.png) |
 
-The reviewed PR met the limit in 333/777 cases on GB300. The fork brought 424 previously failing cases within the limit. All 333 cases that passed on the reviewed PR also passed on the fork. The historical reduction grids used earlier revision pins on RTX 6000 Ada and GB10. [Published and measured gate counts](results/gb300-2026-12-03/round16-bounded-gate-overview.png)
+The reviewed PR met the limit in 333/777 cases on GB300. The fork brought 424 previously failing cases within the limit. All 333 cases that passed on the reviewed PR also passed on the fork. The historical reduction grids used earlier revision pins on RTX 6000 Ada and GB10. [Published and measured gate counts](results/gb300-2026-12-03/round16-occ512-gate-overview.png)
 
-The largest remaining slowdown was the weighted uniform FP32 cuVS case with 10,000 keys and 16 columns. The branch took 107.02 µs versus 27.26 µs upstream. All remaining misses used uniform cuVS labels. [All medians and sample counts](results/gb300-2026-12-03/round16-bounded-recheck-all-medians.csv) · [Reviewed PR and fork on the same GB300](results/gb300-2026-12-03/round16-bounded-recheck-cuvs-reviewed-focus.png)
+The largest remaining slowdown was the weighted uniform FP32 cuVS case with 10,000 keys and 16 columns. The branch took 108.58 µs versus 27.47 µs upstream. All remaining misses used uniform cuVS labels. [All medians and sample counts](results/gb300-2026-12-03/round16-occ512-recheck-all-medians.csv) · [Reviewed PR and fork on the same GB300](results/gb300-2026-12-03/round16-occ512-recheck-cuvs-reviewed-focus.png)
 
 At one million rows and 10,000 uniform keys, weighted FP32 reductions had the following medians. Times are in µs per complete call.
 
 | Columns | Reviewed PR / upstream on GB300 | Current branch / upstream on GB300 |
 |---:|---:|---:|
-| 1 | 27.04 / 19.07 (1.418×) | 24.86 / 19.07 (1.304×) |
-| 4 | 124.48 / 19.07 (6.527×) | 36.62 / 19.07 (1.920×) |
-| 16 | 218.62 / 27.23 (8.028×) | 107.02 / 27.26 (3.925×) |
-| 64 | 1016.29 / 74.34 (13.672×) | 291.17 / 74.34 (3.917×) |
+| 1 | 27.04 / 19.07 (1.418×) | 26.32 / 19.07 (1.380×) |
+| 4 | 124.48 / 19.07 (6.527×) | 38.54 / 19.07 (2.021×) |
+| 16 | 218.62 / 27.23 (8.028×) | 108.58 / 27.47 (3.952×) |
+| 64 | 1016.29 / 74.34 (13.672×) | 269.22 / 75.06 (3.587×) |
 
-For 10,000 clusters and 128 features, the review's H100 and B100 measurements implied 1.82× and 1.89× the baseline time. The reviewed PR reproduced at 1.71× on the GB300 (409.6 versus 239.5 ms). The branch measured 253.4 versus 237.0 ms. The review did not specify its row count or complete input generator. The GB300 training reproduction used one million rows, 20 iterations and seed 3208. [Published training review](https://github.com/NVIDIA/raft/pull/3208#pullrequestreview-6097244639) · [Published reduction grids](https://github.com/NVIDIA/raft/pull/3208#issuecomment-6833069943)
+For 10,000 clusters and 128 features, the review's H100 and B100 measurements implied 1.82× and 1.89× the baseline time. The reviewed PR reproduced at 1.71× on the GB300 (409.6 versus 239.5 ms). The branch measured 255.9 versus 240.9 ms. The review did not specify its row count or complete input generator. The GB300 training reproduction used one million rows, 20 iterations and seed 3208. [Published training review](https://github.com/NVIDIA/raft/pull/3208#pullrequestreview-6097244639) · [Published reduction grids](https://github.com/NVIDIA/raft/pull/3208#issuecomment-6833069943)
 
-At one column, Nsight Compute measured the fork’s main kernel at 10.30 µs and upstream’s at 23.68 µs. The complete fork call also allocated scratch, initialized it and finalized the sums. At four columns, Systems recorded 20.61 µs in the main kernel and 26.21 µs with any kernel or memset active. At sixteen columns, the main kernel took 38.18 µs in Compute. The same sweep’s 10% budget for the entire call was 29.99 µs. [Full-sweep binaries, Systems timeline and Compute counters at 1, 4 and 16 columns](results/gb300-2026-12-03/nsight-round16-bounded-reviewed-narrow.zip) · [Complete-call and per-stage heatmap](results/gb300-2026-12-03/round16-bounded-profile-stages.png) · [64-column profiles of this build](results/gb300-2026-12-03/nsight-round16-bounded-reviewed.zip)
+At one column, Nsight Compute measured the fork’s main kernel at 10.43 µs and upstream’s at 24.67 µs. The complete fork call also allocated scratch, initialized it and finalized the sums. At four columns, Systems recorded 20.55 µs in the main kernel and 26.05 µs with any kernel or memset active. At sixteen columns, the main kernel took 37.47 µs in Compute. The same sweep’s 10% budget for the entire call was 31.12 µs. [Full-sweep binaries, Systems timeline and Compute counters at 1, 4 and 16 columns](results/gb300-2026-12-03/nsight-round16-bounded-occupancy512-narrow.zip) · [Complete-call and per-stage heatmap](results/gb300-2026-12-03/round16-occ512-profile-stages.png) · [64-column profiles of this build](results/gb300-2026-12-03/nsight-round16-bounded-occupancy512.zip)
 
-All 752 direct reductions matched on Ada and GB300. Five additional native calls per case returned byte-identical outputs. Each of the 25 GB300 fits repeated its centroid array across three calls. On the selected high-key-count 64-column FP32 shapes, unweighted sums are correctly rounded. For weighted inputs in the same dispatch region, certified values have absolute error below 0.901 times machine epsilon times the sum of absolute rounded products. Uncertified cells use exact exponent-bin replay. [83 native unit tests and per-case fingerprints](results/gb300-2026-12-03/round16-bounded-numerical-checks.zip) · [Numerical-error heatmap](results/gb300-2026-12-03/round16-c64-numerical-error.png) · [Per-word reference scores](results/gb300-2026-12-03/round16-bounded-numerical-error.zip) · [Extreme-input error](results/gb300-2026-12-03/round16-c64-extreme-norm.zip)
+All 752 direct reductions matched on Ada and GB300. Five additional native calls per case returned byte-identical outputs. Each of the 25 GB300 fits repeated its centroid array across three calls. On the selected high-key-count 64-column FP32 shapes, unweighted sums are correctly rounded. For weighted inputs in the same dispatch region, certified values have absolute error below 0.901 times machine epsilon times the sum of absolute rounded products. Uncertified cells use exact exponent-bin replay. [83 native unit tests and per-case fingerprints](results/gb300-2026-12-03/round16-occ512-numerical-checks.zip) · [Numerical-error heatmap](results/gb300-2026-12-03/round16-c64-numerical-error.png) · [Per-word reference scores](results/gb300-2026-12-03/round16-bounded-numerical-error.zip) · [Extreme-input error](results/gb300-2026-12-03/round16-c64-extreme-norm.zip)
 
-The public 64-column regression test covers keys with 4,095, 4,096 and 4,097 rows, an invalid 64-bit label, and a minimum subnormal between two large canceling terms. The preceding implementation returned zero in that last case. The chunked and compact builds passed all 84 native RAFT tests. Across the four extreme-input arrays, weighted outputs had a maximum scaled error of 0.604. Across the eight additional million-row finite-input stress cases, the maximum was 0.4992. [Native regression test and control failure](results/gb300-2026-12-03/round16-c64-unit-test.zip) · [Stress heatmap](results/gb300-2026-12-03/round16-c64-broad-inputs.png)
+The 64-column FP32 path selects a replay schedule using the mean number of input rows per key. At 512 or more it reuses the sorted-key storage and assigns 512-row tiles to keys with at least 1,024 rows. Below that mean it uses the preceding chunked replay. Smaller light-key blocks and a device worklist were evaluated on the same data. [Five-way short-block comparison](results/gb300-2026-12-03/round16-c64-short-cta.csv) · [Seven-way GB300 replay comparison](results/gb300-2026-12-03/round16-c64-matched-replay.png)
 
-The expanded test also exercises 1,023, 1,024 and 1,025 contributions per key. Both the modular chunked build and the 512-row tile build passed all 84 tests on GB300 and Ada. Across all 240 cuVS benchmark shapes, independent CPU comparisons covered 8,735,760 cells and every key. They checked all columns in 96 shapes and four columns in each of the other 144. The largest observed error was 2.775 times machine epsilon times the sum of the absolute rounded products. [Expanded public-API tests](results/gb300-2026-12-03/round16-c64-tile-boundary-tests.zip) · [Accuracy heatmap for all 240 cuVS shapes](results/gb300-2026-12-03/round16-bounded-cuvs-all240-accuracy.png)
+At one million rows and 1,000 keys, the selected schedule requested 16,163,583 temporary bytes versus 44,167,679 for chunked replay. At 10,000 keys both requested 20,525,055 bytes. On the 1,000-key weighted Zipf stress inputs, the branch took 33.8% less time for sparse exponents and 25.6% less for wide exponents than chunked replay. Wide-exponent uniform input took 1.9% more time. Across the 16 focused shapes, all eight Zipf cases met the upstream limit. Uniform cases ranged from 3.08× to 7.16× upstream.
 
-On GB300, Compute Sanitizer reported zero errors in all four memcheck and synccheck runs of the public cancellation test across the chunked and one-light-key builds. [Instrumented tests and binary fingerprints](results/gb300-2026-12-03/round16-c64-sanitizer.zip)
+In a separate six-order comparison at 10,000 keys and 64 columns, the branch took 611.65 µs versus 598.66 µs upstream on wide-exponent Zipf, and 582.86 µs versus 599.12 µs on sparse-exponent Zipf. The branch stayed within 10% in every order on both. The preceding all-compact implementation had exceeded the limit in all six wide-exponent runs. [Focused performance heatmap](results/gb300-2026-12-03/round16-occ512-paired.png) · [Matched medians and per-order ranges](results/gb300-2026-12-03/round16-occ512-focused-medians.csv) · [CUDA sources, raw timings, bytewise comparisons and scratch requests](results/gb300-2026-12-03/round16-occ512-focused.zip)
 
-End-to-end cuVS fits repeated on each device. All ten comparable fits produced different final centroids between Ada and GB300, even after allowing cluster IDs to be permuted. On 2,048 shared training rows per fit, Ada’s mean squared distance to the nearest center ranged from 0.1025% lower to 0.1774% higher than GB300’s. An earlier traced run with the same input identified the first discrepancy in cuVS distance-based assignment, before the next RAFT sum. [Centroid-quality heatmap](results/gb300-2026-12-03/round16-bounded-centroid-quality.png) · [Per-shape distances and errors](results/gb300-2026-12-03/round16-bounded-centroid-errors.csv) · [Full-array verification and sampled rows](results/gb300-2026-12-03/round16-bounded-centroid-quality.zip) · [Repeated fit fingerprints](results/gb300-2026-12-03/round16-bounded-cross-device-fits.zip) · [First differing cluster assignments](#first-differing-cluster-assignments)
+The expanded 84-test RAFT reduction suite passed on GB300 and RTX 1000 Ada. It tests minimum-subnormal cancellation, rounding at a halfway point, canonical NaN and invalid labels at six key population sizes. Across all 240 seeded cuVS shapes, independent CPU comparisons checked 8,735,760 cells. They included every key and all columns in 96 shapes, and four predetermined columns in the other 144. The largest observed absolute error was 2.775 times machine epsilon times the sum of absolute rounded products. [Public-API boundary tests on both GPUs](results/gb300-2026-12-03/round16-occ512-unit84.zip) · [Numerical accuracy and coverage heatmap](results/gb300-2026-12-03/round16-bounded-cuvs-all240-accuracy.png) · [Seeded reference results](results/gb300-2026-12-03/round16-bounded-cuvs-all240-accuracy.csv)
 
-The lower-memory implementation used 17.04 MB of temporary storage at 1,000 keys versus 44.17 MB for chunked replay. With one light key per block, weighted uniform wide-exponent inputs took 533.02 µs versus 568.10 µs for the original chunked prototype. Weighted Zipf at the same size took 1,130.72 versus 677.15 µs. The branch retains chunked replay. The separate seeded timing includes the modular branch build. [Seeded paired timing](results/gb300-2026-12-03/round16-compact1-comparison.zip) · [Wide and sparse input heatmap](results/gb300-2026-12-03/round16-compact1-broad-inputs.png) · [All four stress arms and CPU reference](results/gb300-2026-12-03/round16-compact1-broad-inputs.zip)
+CUDA graph inspection verified the actual dispatch on both sides of the cutoff. With 521,580 identical input rows, 1,018 declared keys selected compact replay and one additional empty key selected chunked replay. All 16 launches per GPU matched an independent CPU reference on Ada and GB300 using two CUDA translation units. Native single-translation-unit memcheck and synccheck reported zero errors on the weighted graph sequences for both schedules. [Per-phase graph results, native sanitizer logs and frozen headers](results/gb300-2026-12-03/round16-occ512-graph.zip)
 
-Grouping eight light keys per block took 6.33 ms for wide-exponent weighted Zipf inputs at 1,000 keys. Each block processed its active keys serially. [Five-arm timing comparison](results/gb300-2026-12-03/round16-compact-comparison.zip) · [Stress heatmap](results/gb300-2026-12-03/round16-compact-broad-inputs.png) · [Stress timings](results/gb300-2026-12-03/round16-compact-broad-inputs.zip) · [Eight-key patch](results/gb300-2026-12-03/round16-bounded-compact.patch.gz) · [Eight-key numerical tests](results/gb300-2026-12-03/round16-bounded-compact-adversarial.zip) · [One-key patch relative to eight keys](results/gb300-2026-12-03/round16-bounded-compact1.patch.gz) · [One-key numerical tests](results/gb300-2026-12-03/round16-compact1-numerical-conditions.zip)
+The end-to-end fits repeated on each GPU. All ten comparable fits produced different centroid fingerprints between Ada and GB300. On the modular build, comparing whole arrays also ruled out centroid permutation as an explanation. At 2,048 shared training rows per fit, Ada's mean squared distance to the nearest centroid ranged from 0.1025% lower to 0.1774% higher than GB300's. A traced fit first diverged in cuVS distance-based assignment, before the subsequent RAFT reduction. [Current fit comparisons](results/gb300-2026-12-03/round16-occ512-cross-device-fits.zip) · [Centroid quality heatmap](results/gb300-2026-12-03/round16-bounded-centroid-quality.png) · [First differing assignments](#first-differing-cluster-assignments)
 
-For weighted uniform FP32 with 10,000 keys and 16 columns, a bulk integer scatter took 42.00 µs with a same-run complete-call budget of 30.01 µs. Selecting a single issuing lane per warp removed the serialized instruction loop and took 45.66 µs against a 30.89 µs budget. The 672 timed integer controls matched an independent CPU reference. Those timings cover scatter and clearing only. [Raw timings, disassembly and controls](results/gb300-2026-12-03/round16-c16-bulk-integer-scatter.zip)
+At 16 unweighted FP32 columns, a separate allocation-free control accumulated exact integer sums for the seeded inputs in shared memory. The best of eight layouts took 245.38 µs versus 35.46 µs upstream at 1,000 uniform keys. At 10,000 uniform keys it took 426.62 µs versus 27.26 µs upstream. A separate bulk integer scatter for weighted inputs at 10,000 keys took 42.00 µs against a 30.01 µs budget for the complete call. [Eight allocation-free layouts](results/gb300-2026-12-03/round16-c16-cluster-owner.zip) · [Bulk integer scatter, instruction counts and numerical controls](results/gb300-2026-12-03/round16-c16-bulk-integer-scatter.zip)
 
-On wide-exponent Zipf inputs, Nsight Systems timed replay at 6,001.6 µs with eight light keys per block, 846.7 µs with one, and 310.5 µs with chunked replay. The compact kernels produced the same global atomic traffic. Processing one light key per block reduced the largest serial workload from 29,384 to 4,057 rows and increased measured SM throughput from 2.97% to 21.53%. [Eight Systems captures and five Compute captures, stage timings and counters](results/gb300-2026-12-03/round16-broad-replay-profiles.zip)
+Four fresh, order-balanced rounds reran all 24 shapes initially above 1.06× upstream. 20 exceeded 1.10× in all four rounds and 0 crossed the threshold between rounds. Other cells retain their full-sweep samples. [Raw full-sweep timings](results/gb300-2026-12-03/round16-occ512-timings.csv.gz) · [Raw rerun timings](results/gb300-2026-12-03/round16-occ512-recheck-samples.csv.gz)
 
-Four fresh, order-balanced rounds reran all 23 shapes initially above 1.06× upstream. 20 exceeded 1.10× in all four rounds and 1 crossed the threshold between rounds. Other cells retain their full-sweep samples. [Raw full-sweep timings](results/gb300-2026-12-03/round16-bounded-timings.csv.gz) · [Raw rerun timings](results/gb300-2026-12-03/round16-bounded-recheck-samples.csv.gz)
+## Replay selection by rows per key
+
+**755/777 cases met the 10% upstream limit.** Eligible 64-column FP32 reductions use compact replay at a mean of at least 512 rows per key and chunked replay below 512. The upstream control and the fork both use the original reduction entry point. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round16-occ512-medians.csv) · [All timings](results/gb300-2026-12-03/round16-occ512-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round16-occ512-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round16-occ512-cuml.png) | 512/512 | 0.720× | 1.052× | [Ada and GB10](results/gb300-2026-12-03/round16-occ512-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round16-occ512-cuvs.png) | 218/240 | 0.684× | 3.572× | [Ada and GB10](results/gb300-2026-12-03/round16-occ512-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round16-occ512-training.png) | 25/25 | 0.892× | 1.064× | [B100 and H100](results/gb300-2026-12-03/round16-occ512-training.png) |
+
+The largest slowdown was the weighted uniform FP32 reduction at 10,000 keys and 64 columns. It took 266.8 µs versus 74.7 µs upstream.
+
+### GB300 profiles for occupancy-selected replay
+
+The Systems and Compute captures used the upstream and fork binaries from the occupancy-selected replay sweep. Each unprofiled median uses twenty cold-cache repetitions with one million uniform labels.
+
+| Keys × columns | Build | Unprofiled µs | Time with a kernel or memset active in Systems, µs | Profiled kernel | Its duration in Compute, µs |
+|---|---|---:|---:|---|---:|
+| 10,000 × 64 | Upstream | 74.704 | 71.840 | `sum_rows_by_key_kernel_rowmajor_elementwise` | 65.888 |
+| 10,000 × 64 | Fork | 266.848 | 185.472 | `rrbk_csr_reduce_kernel` | 83.168 |
+| 1,000 × 64 | Fork | 224.384 | 145.633 | `rrbk_csr_reduce_kernel` | 81.888 |
+| 1,000 × 64 | Upstream | 77.424 | 73.216 | `sum_rows_by_key_kernel_rowmajor_elementwise` | 70.720 |
+
+For the 1,000-key, 64-column fork capture, the kernel and memset durations sum to 154.177 µs. Concurrent activity accounts for 8.544 µs of that sum. The table counts each occupied interval once.
+
+[Kernel counters, event boundaries and build fingerprints](results/gb300-2026-12-03/nsight-round16-bounded-occupancy512.zip)
+
+### Matched GB300 profiles for one, four and sixteen columns
+
+The two profilers captured the same binaries used in the full sweep. The independent CUDA-event medians include twenty cold-cache calls at one million weighted FP32 rows and 10,000 uniform keys.
+
+| Keys × columns | Build | Unprofiled µs | Time with a kernel or memset active in Systems, µs | Profiled kernel | Its duration in Compute, µs |
+|---|---|---:|---:|---|---:|
+| 10,000 × 1 | Upstream | 20.080 | 23.104 | `sum_rows_by_key_kernel_rowmajor_elementwise` | 24.672 |
+| 10,000 × 1 | Fork | 25.920 | 13.984 | `rrbk_compact_add_paired` | 10.432 |
+| 10,000 × 4 | Fork | 37.888 | 26.049 | `scatter` | 21.536 |
+| 10,000 × 4 | Upstream | 19.072 | 15.104 | `sum_rows_by_key_kernel_rowmajor_elementwise` | 14.944 |
+| 10,000 × 16 | Upstream | 28.288 | 23.552 | `sum_rows_by_key_kernel_rowmajor_elementwise` | 20.768 |
+| 10,000 × 16 | Fork | 94.880 | 47.584 | `scatter` | 37.472 |
+
+[Kernel counters, event boundaries and build fingerprints](results/gb300-2026-12-03/nsight-round16-bounded-occupancy512-narrow.zip)
+
+At one million rows and 1,000 keys, the selected schedule requested 16,163,583 temporary bytes versus 44,167,679 for chunked replay. At 10,000 keys both requested 20,525,055 bytes. On the 1,000-key weighted Zipf stress inputs, the branch took 33.8% less time for sparse exponents and 25.6% less for wide exponents than chunked replay. Wide-exponent uniform input took 1.9% more time. Across the 16 focused shapes, all eight Zipf cases met the upstream limit. Uniform cases ranged from 3.08× to 7.16× upstream.
+
+In a separate six-order comparison at 10,000 keys and 64 columns, the branch took 611.65 µs versus 598.66 µs upstream on wide-exponent Zipf, and 582.86 µs versus 599.12 µs on sparse-exponent Zipf. The branch stayed within 10% in every order on both. The preceding all-compact implementation had exceeded the limit in all six wide-exponent runs. [Focused performance heatmap](results/gb300-2026-12-03/round16-occ512-paired.png) · [Matched medians and per-order ranges](results/gb300-2026-12-03/round16-occ512-focused-medians.csv) · [CUDA sources, raw timings, bytewise comparisons and scratch requests](results/gb300-2026-12-03/round16-occ512-focused.zip)
+
+### Matched GB300 profiles for unweighted reductions at 16 and 64 columns
+
+The two profilers captured the same binaries used in the full sweep. The independent CUDA-event medians include twenty cold-cache calls at one million unweighted FP32 rows and 10,000 uniform keys.
+
+| Keys × columns | Build | Unprofiled µs | Time with a kernel or memset active in Systems, µs | Profiled kernel | Its duration in Compute, µs |
+|---|---|---:|---:|---|---:|
+| 10,000 × 16 | Upstream | 26.208 | 22.144 | `sum_rows_by_key_kernel_rowmajor_elementwise` | 20.064 |
+| 10,000 × 16 | Fork | 80.992 | 37.024 | `scatter` | 30.752 |
+| 10,000 × 64 | Fork | 254.720 | 166.783 | `rrbk_csr_reduce_kernel` | 75.296 |
+| 10,000 × 64 | Upstream | 73.632 | 71.264 | `sum_rows_by_key_kernel_rowmajor_elementwise` | 64.992 |
+
+[Kernel counters, event boundaries and build fingerprints](results/gb300-2026-12-03/nsight-round16-bounded-occupancy512-unit.zip)
+
+CUDA graph inspection verified the actual dispatch on both sides of the cutoff. With 521,580 identical input rows, 1,018 declared keys selected compact replay and one additional empty key selected chunked replay. All 16 launches per GPU matched an independent CPU reference on Ada and GB300 using two CUDA translation units. Native single-translation-unit memcheck and synccheck reported zero errors on the weighted graph sequences for both schedules. [Per-phase graph results, native sanitizer logs and frozen headers](results/gb300-2026-12-03/round16-occ512-graph.zip)
+
+### Paired reruns and numerical checks
+
+**757/777 cases met the 10% limit after four paired reruns.** The reruns covered every case initially above 1.06× upstream (24 cases). The other 753 cells keep their original full-sweep measurements. Each ratio divides the fork median by the upstream median on the same GB300.
+
+| Grid | Within 10% | Worst time / upstream | Comparison with the review |
+|---|---:|---:|---|
+| [cuML](results/gb300-2026-12-03/round16-occ512-recheck-cuml.png) | 512/512 | 1.052× | [Ada and GB10 and GB300](results/gb300-2026-12-03/round16-occ512-recheck-cuml-history.png) |
+| [cuVS](results/gb300-2026-12-03/round16-occ512-recheck-cuvs.png) | 220/240 | 3.952× | [Ada and GB10 and GB300](results/gb300-2026-12-03/round16-occ512-recheck-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round16-occ512-recheck-training.png) | 25/25 | 1.062× | [B100 and H100 and GB300](results/gb300-2026-12-03/round16-occ512-recheck-training.png) |
+
+The largest remaining regression was the weighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 108.58 µs on the fork and 27.47 µs upstream (3.952×). [All 777 medians](results/gb300-2026-12-03/round16-occ512-recheck-all-medians.csv) · [Fresh samples](results/gb300-2026-12-03/round16-occ512-recheck-samples.csv.gz) · [Reviewed PR and fork on GB300](results/gb300-2026-12-03/round16-occ512-recheck-cuvs-reviewed-focus.png)
+
+For one million uniform FP64 rows, the unweighted 1,000-key, four-column reduction took 43.82 µs on the fork and 40.58 µs upstream (1.080×). At 1,000 keys and sixteen weighted columns it took 112.80 µs on the fork and 66.83 µs upstream (1.688×).
+
+All 752 reductions repeated bit for bit over five additional GB300 calls. Their fingerprints matched on Ada, including the 32 full-size inputs generated on demand. All 25 complete centroid arrays repeated over three GB300 fits per shape. The native build passed 83 unit tests. [Numerical verification archive](results/gb300-2026-12-03/round16-occ512-numerical-checks.zip)
 
 ## Compact FP32 replay with 512-row tiles
 
