@@ -994,5 +994,122 @@ TEST(ReduceRowsByKey, WeightedFP64BucketsReplayExceptionalFiniteProducts)
   check_weighted_fp64_extremes(2050, 65536, true);
 }
 
+namespace {
+constexpr int kUsed = 7;
+constexpr double kMax = std::numeric_limits<double>::max();
+constexpr double kInf = std::numeric_limits<double>::infinity();
+constexpr uint64_t kNanBits = 0x7ff8123456789abcULL;
+constexpr double kNan = std::bit_cast<double>(kNanBits);
+
+struct fp64_overflow_case {
+  const char* name;
+  int rows;
+  std::vector<std::pair<int, double>> pattern;
+  double previous;
+  double expected;
+};
+
+void check_fp64_overflow(cudaStream_t stream, const fp64_overflow_case& spec, int columns, int key_count, bool weighted)
+{
+  const int lda = columns + 2;
+  std::vector<double> input(spec.rows * lda + 1, kNan);
+  std::vector<double> weights(spec.rows, 2.0);
+  std::vector<uint32_t> labels(spec.rows, kUsed);
+  std::vector<double> output(key_count * columns, 0.0);
+  for (int row = 0; row < spec.rows; ++row) {
+    for (int col = 0; col < columns; ++col) { input[1 + row * lda + col] = 0.0; }
+  }
+  // Only column zero is exceptional. Other columns retain their initial
+  // value despite the nonempty key, and padding contains NaNs.
+  for (const auto& [row, product] : spec.pattern) {
+    const double value = weighted ? product / 2.0 : product;
+    if (std::isfinite(product)) {
+      ASSERT_TRUE(std::isfinite(value));
+      if (weighted) { ASSERT_EQ(value * 2.0, product); }
+    }
+    input[1 + row * lda] = value;
+  }
+  output[kUsed * columns] = spec.previous;
+  for (int col = 1; col < columns; ++col) { output[kUsed * columns + col] = 3.0; }
+  output[8 * columns] = -0.0;
+  output[9 * columns] = kNan;
+
+  rmm::device_uvector<double> x(input.size(), stream), w(weights.size(), stream),
+    sums(output.size(), stream);
+  rmm::device_uvector<uint32_t> keys(labels.size(), stream);
+  auto upload = [stream](auto& gpu, const auto& host) {
+    RAFT_CUDA_TRY(cudaMemcpyAsync(gpu.data(), host.data(), host.size() * sizeof(host[0]),
+                                 cudaMemcpyHostToDevice, stream));
+  };
+  upload(x, input);
+  upload(w, weights);
+  upload(keys, labels);
+  upload(sums, output);
+  raft::linalg::detail::rrbk_bucket::plan plan{};
+  const bool bucket = raft::linalg::detail::rrbk_bucket::make_plan(
+    lda, spec.rows, columns, key_count, plan);
+  const auto fixed =
+    raft::linalg::detail::rrbk_fixed_residual::plan_scratch(key_count, columns, false);
+  const bool fixed_fits = fixed.bytes <= raft::linalg::detail::rrbk_fixed_residual::kScratchCap;
+  const bool priv = raft::linalg::detail::rrbk_make_priv_plan<double>(
+                      static_cast<int64_t>(spec.rows), static_cast<int64_t>(columns),
+                      static_cast<int64_t>(key_count)).ok;
+  ASSERT_FALSE(priv);
+  ASSERT_TRUE(bucket);
+  ASSERT_EQ(fixed_fits, key_count == 512);
+  raft::linalg::reduce_rows_by_key(x.data() + 1, lda, keys.data(),
+                                  weighted ? w.data() : static_cast<const double*>(nullptr),
+                                  nullptr, spec.rows, columns, key_count, sums.data(), stream, false);
+  RAFT_CUDA_TRY(cudaMemcpyAsync(output.data(), sums.data(), output.size() * sizeof(double),
+                               cudaMemcpyDeviceToHost, stream));
+  RAFT_CUDA_TRY(cudaStreamSynchronize(stream));
+  const double actual = output[kUsed * columns];
+  const bool empty_intact = std::bit_cast<uint64_t>(output[8 * columns]) == (uint64_t{1} << 63) &&
+                            std::bit_cast<uint64_t>(output[9 * columns]) == kNanBits;
+  bool neighbors = true;
+  for (int col = 1; col < columns; ++col) { neighbors &= output[kUsed * columns + col] == 3.0; }
+  const bool expected_bits = std::bit_cast<uint64_t>(actual) ==
+                            std::bit_cast<uint64_t>(spec.expected);
+  EXPECT_TRUE(empty_intact);
+  EXPECT_TRUE(neighbors);
+  EXPECT_TRUE(expected_bits) << "expected " << spec.expected << ", received " << actual;
+}
+}  // namespace
+
+TEST(ReduceRowsByKey, NarrowFP64ReplaysOverflowingPartialsWithPrevious)
+{
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle).get();
+  for (int columns : {1, 4}) {
+    const int lanes = columns == 1 ? 8 : 4;
+    const int half = lanes / 2;
+    const int quarter = lanes / 4;
+    const std::vector<fp64_overflow_case> cases{
+      {"lane_fma_prefix", 2 * lanes + 1, {{0, kMax}, {lanes, kMax}, {2 * lanes, -kMax}}, 0.0, kMax},
+      {"tile_shuffle_prefix", lanes, {{0, kMax}, {half, kMax}, {quarter, -kMax}}, 0.0, kMax},
+      {"merge_shuffle_prefix", half * 1024 + 1,
+       {{0, kMax}, {half * 1024, kMax}, {quarter * 1024, -kMax}}, 0.0, kMax},
+      {"prior_cancels_overflowing_delta", 2, {{0, kMax}, {1, kMax}}, -kMax, kMax},
+      {"prior_overflow_tie_rounds_finite", 2, {{0, kMax}, {1, -0x1p-88}}, 0x1p970, kMax},
+      {"prior_stays_after_canceling_prefix", lanes + 1,
+       {{0, kMax}, {lanes, kMax}, {1, -kMax}, {2, -kMax}}, 13.0, 13.0},
+      {"nonfinite_final_is_true_overflow", 2, {{0, kMax}, {1, kMax}}, 0.0, kInf},
+      {"prior_infinity_is_not_canceled_by_finite_rows", 2, {{0, kMax}, {1, kMax}}, -kInf, -kInf},
+      {"genuine_opposite_infinity", 1, {{0, kInf}}, -kInf,
+       std::bit_cast<double>(0x7ff8000000000000ULL)},
+      {"ordinary_cancellation", 3, {{0, 16.0}, {1, 8.0}, {2, -16.0}}, 1.0, 9.0},
+    };
+    for (bool weighted : {false, true}) {
+      for (int keys : {65'536, 512}) {
+        for (const auto& spec : cases) {
+          SCOPED_TRACE(::testing::Message() << spec.name << " keys=" << keys << " columns="
+                                           << columns << " weighted=" << weighted);
+          check_fp64_overflow(stream, spec, columns, keys, weighted);
+        }
+      }
+    }
+  }
+}
+
 }  // end namespace linalg
 }  // end namespace raft

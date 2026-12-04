@@ -94,8 +94,12 @@ RAFT_KERNEL make_sort_input(KeyIt input, int rows, int row_bits, uint32_t* packe
 // One CTA can locate every coarse boundary and scan all tile counts, including the final
 // sentinel. BlockScan sees counts in logical bucket order, including zeros for empty buckets.
 RAFT_KERNEL build_bucket_plan(
-  const uint32_t* packed_rows, int rows, int row_bits, int buckets, int* starts, int* tile_starts)
+  const uint32_t* packed_rows, int rows, int row_bits, int buckets, int* starts,
+  int* tile_starts, unsigned* extreme, unsigned extreme_words)
 {
+  for (unsigned word = threadIdx.x; word < extreme_words; word += blockDim.x) {
+    extreme[word] = 0;
+  }
   using scan_t = cub::BlockScan<int, kSetupThreads>;
   __shared__ typename scan_t::TempStorage scan_storage;
   __shared__ int boundaries[kMaxBuckets + 1];
@@ -135,12 +139,20 @@ RAFT_KERNEL build_bucket_plan(
   }
 }
 
-__device__ __forceinline__ double canonical_sum(double value)
+__device__ __forceinline__ void add_or_mark(double* sums,
+                                                        unsigned* extreme,
+                                                        int output,
+                                                        double delta)
 {
-  const uint64_t magnitude =
-    static_cast<uint64_t>(__double_as_longlong(value)) & UINT64_C(0x7fffffffffffffff);
-  return magnitude > UINT64_C(0x7ff0000000000000) ? __longlong_as_double(0x7ff8000000000000LL)
-                                                  : value;
+  const double sum = __dadd_rn(sums[output], delta);
+  // IEEE arithmetic cannot produce a finite prefix after an infinity or
+  // NaN has entered this chain. Checking once here catches both tile
+  // and merge overflows without touching the normal reduction tree.
+  if (rrbk_exact_double::magnitude(sum) >= rrbk_exact_double::kInfinity) {
+    rrbk_exact_double::mark_fallback(extreme, output);
+  } else {
+    sums[output] = sum;
+  }
 }
 
 // Fixed lane-to-row order. In the four-column case, neighboring lanes access the
@@ -275,7 +287,7 @@ RAFT_KERNEL bucket_tile_reduce(const double* matrix,
       }
       if (single_tile) {
         const int output = key * Columns + column;
-        if (exceptional == 0) { sums[output] = canonical_sum(__dadd_rn(sums[output], sum)); }
+        if (exceptional == 0) { add_or_mark(sums, extreme, output, sum); }
       } else {
         if (column == 0) { present[slot] = 1; }
         partials[slot * Columns + column] = sum;
@@ -287,12 +299,12 @@ RAFT_KERNEL bucket_tile_reduce(const double* matrix,
 // Each output has one writer. Skip empty partials and empty keys, so accumulation mode
 // does not change a pre-existing signed zero for an absent key. The submission stream
 // orders publication of all tile partials before this merge.
-template <int Columns, bool Weighted>
+template <int Columns>
 RAFT_KERNEL bucket_tile_merge(const int* tile_starts,
                               int keys,
                               const double* partials,
                               const uint8_t* present,
-                              const unsigned* extreme,
+                              unsigned* extreme,
                               double* sums)
 {
   constexpr int kGroup    = Columns == 1 ? 8 : 16;
@@ -323,10 +335,9 @@ RAFT_KERNEL bucket_tile_merge(const int* tile_starts,
   }
   if (row_lane == 0 && any != 0) {
     const int output = key * Columns + column;
-    if constexpr (Weighted) {
-      if (rrbk_exact_double::marked(extreme, output)) { return; }
+    if (!rrbk_exact_double::marked(extreme, output)) {
+      add_or_mark(sums, extreme, output, sum);
     }
-    sums[output]     = canonical_sum(__dadd_rn(sums[output], sum));
   }
 }
 
@@ -373,9 +384,8 @@ bool try_reduce(const double* matrix,
   const auto partials_offset    = reserve(sizeof(double) * slots * static_cast<std::size_t>(cols));
   const auto present_offset     = reserve(sizeof(uint8_t) * slots);
   const auto temp_offset        = reserve(sort_bytes);
-  const auto extreme_bytes = weights == nullptr ? 0u :
-    sizeof(unsigned) * static_cast<std::size_t>(divide_up(shape.keys * static_cast<int>(cols), 32));
-  const auto extreme_offset = extreme_bytes == 0 ? std::size_t{0} : reserve(extreme_bytes);
+  const auto extreme_words    = divide_up(shape.keys * static_cast<int>(cols), 32);
+  const auto extreme_offset   = reserve(sizeof(unsigned) * static_cast<std::size_t>(extreme_words));
   rmm::device_buffer storage(bytes, stream);
   if (dry_run) { return true; }
 
@@ -386,8 +396,7 @@ bool try_reduce(const double* matrix,
   auto* tile_starts    = reinterpret_cast<int*>(scratch + tile_starts_offset);
   auto* partials       = reinterpret_cast<double*>(scratch + partials_offset);
   auto* present        = reinterpret_cast<uint8_t*>(scratch + present_offset);
-  auto* extreme = extreme_bytes == 0 ? nullptr : reinterpret_cast<unsigned*>(scratch + extreme_offset);
-  if (extreme != nullptr) { RAFT_CUDA_TRY(cudaMemsetAsync(extreme, 0, extreme_bytes, stream)); }
+  auto* extreme        = reinterpret_cast<unsigned*>(scratch + extreme_offset);
   packed_buffers       = cub::DoubleBuffer<uint32_t>(packed_rows, alternate_rows);
   make_sort_input<<<divide_up(shape.rows, 256), 256, 0, stream>>>(
     input_keys, shape.rows, shape.row_bits, packed_buffers.Current());
@@ -400,7 +409,8 @@ bool try_reduce(const double* matrix,
                                                shape.sort_end_bit,
                                                stream));
   build_bucket_plan<<<1, kSetupThreads, 0, stream>>>(
-    packed_buffers.Current(), shape.rows, shape.row_bits, shape.buckets, starts, tile_starts);
+    packed_buffers.Current(), shape.rows, shape.row_bits, shape.buckets, starts, tile_starts,
+    extreme, extreme_words);
   RAFT_CUDA_TRY(cudaPeekAtLastError());
 
   auto launch = [&]<int Columns, bool Weighted>() {
@@ -420,17 +430,17 @@ bool try_reduce(const double* matrix,
                                                                           sums);
     RAFT_CUDA_TRY(cudaPeekAtLastError());
     constexpr int kGroup = Columns == 1 ? 8 : 16;
-    bucket_tile_merge<Columns, Weighted><<<divide_up(shape.keys * kGroup, kThreads), kThreads, 0, stream>>>(
+    bucket_tile_merge<Columns><<<divide_up(shape.keys * kGroup, kThreads), kThreads, 0, stream>>>(
       tile_starts, shape.keys, partials, present, extreme, sums);
     RAFT_CUDA_TRY(cudaPeekAtLastError());
-    if constexpr (Weighted) {
-      constexpr int band = rrbk_fixed_residual::kWeightedFinishCells / Columns;
-      rrbk_fixed_residual::finish<false, Columns, true, true>
-        <<<divide_up(shape.keys, band), rrbk_fixed_residual::kFinishThreads, 0, stream>>>(
-          matrix, lda, input_keys, weights, shape.rows, shape.keys, nullptr, nullptr, nullptr,
-          extreme, sums);
-      RAFT_CUDA_TRY(cudaPeekAtLastError());
-    }
+    constexpr int band_cells = Weighted ? rrbk_fixed_residual::kWeightedFinishCells
+                                        : rrbk_fixed_residual::kFinishCells;
+    constexpr int band = band_cells / Columns;
+    rrbk_fixed_residual::finish<false, Columns, Weighted, true>
+      <<<divide_up(shape.keys, band), rrbk_fixed_residual::kFinishThreads, 0, stream>>>(
+        matrix, lda, input_keys, weights, shape.rows, shape.keys, nullptr, nullptr, nullptr,
+        extreme, sums);
+    RAFT_CUDA_TRY(cudaPeekAtLastError());
   };
   if (weights == nullptr) {
     if (cols == 1) { launch.template operator()<1, false>(); }

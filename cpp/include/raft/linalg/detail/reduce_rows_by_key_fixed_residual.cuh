@@ -464,8 +464,14 @@ __device__ __forceinline__ void commit(double* output, double result, unsigned s
 template <bool ReuseOutput, int Bins, int Origin>
 static __device__ __noinline__ void finish_exact(double* output, digit_t* digits, unsigned special)
 {
+  if constexpr (!ReuseOutput) {
+    // Accumulation replay leaves output untouched. Add the previous
+    // value before rounding, even if the row-only delta would overflow.
+    special |= exact::add_product(
+      exact::bits_of(*output), [&](int index, digit_t term) { digits[index] += term; }, -Origin);
+  }
   const auto value = special == 0 ? exact::round_bins<Bins>(digits, Origin) : 0.0;
-  commit<ReuseOutput>(output, value, special);
+  commit<true>(output, value, special);
 }
 
 // A flagged cell is ignored by the fast finish and recomputed from every
@@ -503,12 +509,19 @@ RAFT_KERNEL finish(const double* matrix,
   if (local < Cells) {
     const bool in_range = cell < key_count * Columns;
     needs_recompute = in_range && exact::marked(fallback, cell);
-    flagged[local] = needs_recompute;
     if constexpr (!ReplayOnly) {
       if (in_range && !needs_recompute && (ReuseOutput || exact::marked(seen, cell / Columns))) {
-        commit<ReuseOutput>(output + cell, round_once(high[cell], residuals[cell]), 0);
+        const auto delta = round_once(high[cell], residuals[cell]);
+        if constexpr (ReuseOutput) {
+          commit<true>(output + cell, delta, 0);
+        } else {
+          const auto combined = __dadd_rn(output[cell], delta);
+          needs_recompute = exact::magnitude(combined) >= exact::kInfinity;
+          if (!needs_recompute) { output[cell] = combined; }
+        }
       }
     }
+    flagged[local] = needs_recompute;
   }
   if (!__syncthreads_or(needs_recompute)) { return; }
   // Keep the ordinary 64-cell CTA and original shared-memory footprint.
