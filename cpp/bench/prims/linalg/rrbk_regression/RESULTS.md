@@ -5,6 +5,22 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Third full sweep, December 3
+
+**746 of 777 cases met the 10% upstream limit. All 25 balanced training fits passed.** The GB300 ran upstream `b74966fb`, reviewed PR head `315cede8`, and the revised RAFT kernels in rotated order. The closest training fit was 10,000 clusters by 128 features, at 262.7 ms versus 239.5 ms upstream (1.0965×). The reviewed PR exceeded the limit in 14 of the 25 fits in this sweep. [45,495 timing samples](results/gb300-2026-12-03/round3-timings.csv.gz) · [Case medians](results/gb300-2026-12-03/round3-medians.csv)
+
+| Grid | Within 10% of upstream | Geometric mean time / upstream | Worst time / upstream | Comparison with the published review |
+|---|---:|---:|---:|---|
+| [cuML reduction](results/gb300-2026-12-03/round3-cuml.png) | 509 / 512 | 0.737× | 1.528× | [RTX 6000 Ada, GB10, GB300](results/gb300-2026-12-03/round3-cuml-history.png) |
+| [cuVS reduction](results/gb300-2026-12-03/round3-cuvs.png) | 212 / 240 | 0.820× | 9.302× | [RTX 6000 Ada, GB10, GB300](results/gb300-2026-12-03/round3-cuvs-history.png) |
+| Balanced k-means | 25 / 25 | 0.913× | 1.097× | [B100, H100, GB300](results/gb300-2026-12-03/round3-training.png) |
+
+The costliest relative regression was weighted uniform FP32 at 10,000 keys and four columns. It took **177.4 µs** versus **19.1 µs** upstream. At the same shape, the revised weighted FP64 path took 134.0 µs versus 23.1 µs upstream. Weighted uniform FP32 at 16 columns also missed, taking 232.9 µs versus 27.2 µs. The three cuML misses were unweighted Zipf FP64 at 128 × 64, weighted Zipf FP64 at 64 × 32, and unweighted uniform FP32 at 64 × 64. Ratios use 20 cold-cache repetitions per reduction and five complete fits per training configuration.
+
+The revised kernels use fixed-order clustered partials for small key counts, compact integer bins and exact FP64 residual replay for narrow reductions, and shared row lists for short training reductions. All 752 reduction cases matched their warm-up fingerprints on the GB300. An independent Ada build matched all 720 full-size reductions within its memory budget. All 55 native CUDA tests passed. The measured header's SHA-256 is `e75f922c5c34848c1f654f7f56576e4cdf0201335871afc34829b9a6c101353c`. [Cross-device reduction comparisons](results/gb300-2026-12-03/round3-reproducibility.csv) · [Exact patch against 248fd2da](results/gb300-2026-12-03/round3-kernel.patch.gz)
+
+An allocation control isolated the default RMM allocation, one small GPU touch, and release. Five independent processes each rotated nine sizes through 20 repetitions per size. The process medians ranged from 4.4–5.2 µs for zero bytes, 11.9–12.7 µs for 1 MiB, and 116.2–122.6 µs for 2 MiB. These timings include the touch kernel. They help explain why reducing temporary storage matters when the upstream reduction completes in 19–23 µs. [Control source and all 900 samples](results/gb300-2026-12-03/allocation-control.zip)
+
 ## Cross-device balanced training
 
 The second sweep's RAFT reductions produced identical bits on the GB300 and RTX 1000 Ada for all 720 full-size reduction inputs tested on both devices. The end-to-end cuVS training outputs behaved differently. All 25 fits repeated bit for bit on the GB300, and all ten fits tested on Ada repeated there. **Each of those ten centroid arrays differed between devices.** The ten use one million rows, 32 or 128 features, and all five cluster counts. The other 15 training inputs exceeded the Ada verification budget. [Per-fit centroid fingerprints](results/gb300-2026-12-03/round2-centroids.csv)
