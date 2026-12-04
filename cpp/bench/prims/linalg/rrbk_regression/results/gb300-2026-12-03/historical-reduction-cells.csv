@@ -1,0 +1,1537 @@
+grid,gpu,dtype,distribution,weighting,keys,columns,candidate_over_baseline_printed,baseline_output_varied
+cuML,RTX 6000 Ada,float,uniform,unweighted,1,1,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,1,2,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,1,4,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,1,8,1.02,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,1,16,1.01,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,1,32,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,1,64,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,1,100,0.96,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,2,1,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,2,2,1.03,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,2,4,1.02,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,2,8,1.02,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,2,16,1.02,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,2,32,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,2,64,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,2,100,0.95,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,4,1,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,4,2,1.03,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,4,4,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,4,8,1.02,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,4,16,1.02,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,4,32,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,4,64,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,4,100,0.97,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,8,1,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,8,2,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,8,4,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,8,8,1.02,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,8,16,1.01,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,8,32,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,8,64,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,8,100,0.96,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,16,1,1.03,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,16,2,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,16,4,1.02,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,16,8,1.01,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,16,16,1.02,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,16,32,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,16,64,0.99,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,16,100,0.97,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,32,1,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,32,2,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,32,4,1.02,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,32,8,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,32,16,1.02,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,32,32,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,32,64,0.99,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,32,100,0.98,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,64,1,0.89,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,64,2,0.94,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,64,4,1.00,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,64,8,0.98,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,64,16,0.97,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,64,32,0.96,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,64,64,0.94,false
+cuML,RTX 6000 Ada,float,uniform,unweighted,64,100,1.02,true
+cuML,RTX 6000 Ada,float,uniform,unweighted,128,1,0.30,true
+cuML,RTX 6000 Ada,float,uniform,unweighted,128,2,0.35,true
+cuML,RTX 6000 Ada,float,uniform,unweighted,128,4,0.42,true
+cuML,RTX 6000 Ada,float,uniform,unweighted,128,8,0.47,true
+cuML,RTX 6000 Ada,float,uniform,unweighted,128,16,0.65,true
+cuML,RTX 6000 Ada,float,uniform,unweighted,128,32,1.03,true
+cuML,RTX 6000 Ada,float,uniform,unweighted,128,64,1.02,true
+cuML,RTX 6000 Ada,float,uniform,unweighted,128,100,1.02,true
+cuML,RTX 6000 Ada,float,uniform,weighted,1,1,1.00,false
+cuML,RTX 6000 Ada,float,uniform,weighted,1,2,1.00,false
+cuML,RTX 6000 Ada,float,uniform,weighted,1,4,1.00,false
+cuML,RTX 6000 Ada,float,uniform,weighted,1,8,1.02,false
+cuML,RTX 6000 Ada,float,uniform,weighted,1,16,1.00,false
+cuML,RTX 6000 Ada,float,uniform,weighted,1,32,1.01,false
+cuML,RTX 6000 Ada,float,uniform,weighted,1,64,0.99,false
+cuML,RTX 6000 Ada,float,uniform,weighted,1,100,0.97,false
+cuML,RTX 6000 Ada,float,uniform,weighted,2,1,1.00,false
+cuML,RTX 6000 Ada,float,uniform,weighted,2,2,1.00,false
+cuML,RTX 6000 Ada,float,uniform,weighted,2,4,1.02,false
+cuML,RTX 6000 Ada,float,uniform,weighted,2,8,1.02,false
+cuML,RTX 6000 Ada,float,uniform,weighted,2,16,1.02,false
+cuML,RTX 6000 Ada,float,uniform,weighted,2,32,1.00,false
+cuML,RTX 6000 Ada,float,uniform,weighted,2,64,0.99,false
+cuML,RTX 6000 Ada,float,uniform,weighted,2,100,0.96,false
+cuML,RTX 6000 Ada,float,uniform,weighted,4,1,1.03,false
+cuML,RTX 6000 Ada,float,uniform,weighted,4,2,1.03,false
+cuML,RTX 6000 Ada,float,uniform,weighted,4,4,1.00,false
+cuML,RTX 6000 Ada,float,uniform,weighted,4,8,1.01,false
+cuML,RTX 6000 Ada,float,uniform,weighted,4,16,1.02,false
+cuML,RTX 6000 Ada,float,uniform,weighted,4,32,1.00,false
+cuML,RTX 6000 Ada,float,uniform,weighted,4,64,0.99,false
+cuML,RTX 6000 Ada,float,uniform,weighted,4,100,0.96,false
+cuML,RTX 6000 Ada,float,uniform,weighted,8,1,1.00,false
+cuML,RTX 6000 Ada,float,uniform,weighted,8,2,1.00,false
+cuML,RTX 6000 Ada,float,uniform,weighted,8,4,1.00,false
+cuML,RTX 6000 Ada,float,uniform,weighted,8,8,1.01,false
+cuML,RTX 6000 Ada,float,uniform,weighted,8,16,1.01,false
+cuML,RTX 6000 Ada,float,uniform,weighted,8,32,1.00,false
+cuML,RTX 6000 Ada,float,uniform,weighted,8,64,0.99,false
+cuML,RTX 6000 Ada,float,uniform,weighted,8,100,0.97,false
+cuML,RTX 6000 Ada,float,uniform,weighted,16,1,1.03,false
+cuML,RTX 6000 Ada,float,uniform,weighted,16,2,1.00,false
+cuML,RTX 6000 Ada,float,uniform,weighted,16,4,1.00,false
+cuML,RTX 6000 Ada,float,uniform,weighted,16,8,1.00,false
+cuML,RTX 6000 Ada,float,uniform,weighted,16,16,1.03,false
+cuML,RTX 6000 Ada,float,uniform,weighted,16,32,1.00,false
+cuML,RTX 6000 Ada,float,uniform,weighted,16,64,0.99,false
+cuML,RTX 6000 Ada,float,uniform,weighted,16,100,0.96,false
+cuML,RTX 6000 Ada,float,uniform,weighted,32,1,0.97,false
+cuML,RTX 6000 Ada,float,uniform,weighted,32,2,1.00,false
+cuML,RTX 6000 Ada,float,uniform,weighted,32,4,1.02,false
+cuML,RTX 6000 Ada,float,uniform,weighted,32,8,1.01,false
+cuML,RTX 6000 Ada,float,uniform,weighted,32,16,1.02,false
+cuML,RTX 6000 Ada,float,uniform,weighted,32,32,1.00,false
+cuML,RTX 6000 Ada,float,uniform,weighted,32,64,0.98,false
+cuML,RTX 6000 Ada,float,uniform,weighted,32,100,0.96,false
+cuML,RTX 6000 Ada,float,uniform,weighted,64,1,0.88,false
+cuML,RTX 6000 Ada,float,uniform,weighted,64,2,0.95,false
+cuML,RTX 6000 Ada,float,uniform,weighted,64,4,1.02,false
+cuML,RTX 6000 Ada,float,uniform,weighted,64,8,0.99,false
+cuML,RTX 6000 Ada,float,uniform,weighted,64,16,0.98,false
+cuML,RTX 6000 Ada,float,uniform,weighted,64,32,0.96,false
+cuML,RTX 6000 Ada,float,uniform,weighted,64,64,0.93,false
+cuML,RTX 6000 Ada,float,uniform,weighted,64,100,1.02,true
+cuML,RTX 6000 Ada,float,uniform,weighted,128,1,0.32,true
+cuML,RTX 6000 Ada,float,uniform,weighted,128,2,0.36,true
+cuML,RTX 6000 Ada,float,uniform,weighted,128,4,0.40,true
+cuML,RTX 6000 Ada,float,uniform,weighted,128,8,0.44,true
+cuML,RTX 6000 Ada,float,uniform,weighted,128,16,0.62,true
+cuML,RTX 6000 Ada,float,uniform,weighted,128,32,0.96,true
+cuML,RTX 6000 Ada,float,uniform,weighted,128,64,1.02,true
+cuML,RTX 6000 Ada,float,uniform,weighted,128,100,1.02,true
+cuML,RTX 6000 Ada,float,zipf,unweighted,1,1,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,1,2,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,1,4,1.04,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,1,8,1.02,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,1,16,1.01,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,1,32,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,1,64,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,1,100,0.95,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,2,1,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,2,2,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,2,4,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,2,8,1.02,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,2,16,1.01,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,2,32,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,2,64,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,2,100,0.96,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,4,1,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,4,2,1.03,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,4,4,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,4,8,1.02,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,4,16,1.02,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,4,32,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,4,64,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,4,100,0.97,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,8,1,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,8,2,1.03,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,8,4,1.02,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,8,8,1.02,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,8,16,1.01,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,8,32,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,8,64,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,8,100,0.96,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,16,1,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,16,2,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,16,4,1.02,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,16,8,1.01,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,16,16,1.02,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,16,32,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,16,64,0.99,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,16,100,0.96,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,32,1,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,32,2,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,32,4,1.02,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,32,8,1.01,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,32,16,1.02,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,32,32,1.00,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,32,64,0.99,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,32,100,0.99,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,64,1,0.89,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,64,2,0.96,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,64,4,0.98,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,64,8,0.97,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,64,16,0.97,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,64,32,0.96,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,64,64,0.95,false
+cuML,RTX 6000 Ada,float,zipf,unweighted,64,100,1.12,true
+cuML,RTX 6000 Ada,float,zipf,unweighted,128,1,0.30,true
+cuML,RTX 6000 Ada,float,zipf,unweighted,128,2,0.35,true
+cuML,RTX 6000 Ada,float,zipf,unweighted,128,4,0.43,true
+cuML,RTX 6000 Ada,float,zipf,unweighted,128,8,0.50,true
+cuML,RTX 6000 Ada,float,zipf,unweighted,128,16,0.68,true
+cuML,RTX 6000 Ada,float,zipf,unweighted,128,32,1.02,true
+cuML,RTX 6000 Ada,float,zipf,unweighted,128,64,1.09,true
+cuML,RTX 6000 Ada,float,zipf,unweighted,128,100,1.11,true
+cuML,RTX 6000 Ada,float,zipf,weighted,1,1,1.03,false
+cuML,RTX 6000 Ada,float,zipf,weighted,1,2,1.03,false
+cuML,RTX 6000 Ada,float,zipf,weighted,1,4,0.98,false
+cuML,RTX 6000 Ada,float,zipf,weighted,1,8,1.02,false
+cuML,RTX 6000 Ada,float,zipf,weighted,1,16,1.02,false
+cuML,RTX 6000 Ada,float,zipf,weighted,1,32,1.00,false
+cuML,RTX 6000 Ada,float,zipf,weighted,1,64,0.99,false
+cuML,RTX 6000 Ada,float,zipf,weighted,1,100,0.97,false
+cuML,RTX 6000 Ada,float,zipf,weighted,2,1,1.00,false
+cuML,RTX 6000 Ada,float,zipf,weighted,2,2,1.00,false
+cuML,RTX 6000 Ada,float,zipf,weighted,2,4,1.00,false
+cuML,RTX 6000 Ada,float,zipf,weighted,2,8,1.02,false
+cuML,RTX 6000 Ada,float,zipf,weighted,2,16,1.02,false
+cuML,RTX 6000 Ada,float,zipf,weighted,2,32,1.00,false
+cuML,RTX 6000 Ada,float,zipf,weighted,2,64,0.99,false
+cuML,RTX 6000 Ada,float,zipf,weighted,2,100,0.96,false
+cuML,RTX 6000 Ada,float,zipf,weighted,4,1,1.00,false
+cuML,RTX 6000 Ada,float,zipf,weighted,4,2,1.00,false
+cuML,RTX 6000 Ada,float,zipf,weighted,4,4,1.02,false
+cuML,RTX 6000 Ada,float,zipf,weighted,4,8,1.01,false
+cuML,RTX 6000 Ada,float,zipf,weighted,4,16,1.01,false
+cuML,RTX 6000 Ada,float,zipf,weighted,4,32,1.01,false
+cuML,RTX 6000 Ada,float,zipf,weighted,4,64,0.99,false
+cuML,RTX 6000 Ada,float,zipf,weighted,4,100,0.98,false
+cuML,RTX 6000 Ada,float,zipf,weighted,8,1,1.00,false
+cuML,RTX 6000 Ada,float,zipf,weighted,8,2,1.00,false
+cuML,RTX 6000 Ada,float,zipf,weighted,8,4,1.00,false
+cuML,RTX 6000 Ada,float,zipf,weighted,8,8,1.01,false
+cuML,RTX 6000 Ada,float,zipf,weighted,8,16,1.01,false
+cuML,RTX 6000 Ada,float,zipf,weighted,8,32,1.01,false
+cuML,RTX 6000 Ada,float,zipf,weighted,8,64,0.99,false
+cuML,RTX 6000 Ada,float,zipf,weighted,8,100,0.98,false
+cuML,RTX 6000 Ada,float,zipf,weighted,16,1,1.03,false
+cuML,RTX 6000 Ada,float,zipf,weighted,16,2,1.00,false
+cuML,RTX 6000 Ada,float,zipf,weighted,16,4,1.00,false
+cuML,RTX 6000 Ada,float,zipf,weighted,16,8,1.01,false
+cuML,RTX 6000 Ada,float,zipf,weighted,16,16,1.02,false
+cuML,RTX 6000 Ada,float,zipf,weighted,16,32,1.00,false
+cuML,RTX 6000 Ada,float,zipf,weighted,16,64,0.99,false
+cuML,RTX 6000 Ada,float,zipf,weighted,16,100,0.96,false
+cuML,RTX 6000 Ada,float,zipf,weighted,32,1,0.97,false
+cuML,RTX 6000 Ada,float,zipf,weighted,32,2,1.00,false
+cuML,RTX 6000 Ada,float,zipf,weighted,32,4,1.02,false
+cuML,RTX 6000 Ada,float,zipf,weighted,32,8,1.01,false
+cuML,RTX 6000 Ada,float,zipf,weighted,32,16,1.02,false
+cuML,RTX 6000 Ada,float,zipf,weighted,32,32,1.00,false
+cuML,RTX 6000 Ada,float,zipf,weighted,32,64,0.98,false
+cuML,RTX 6000 Ada,float,zipf,weighted,32,100,0.95,false
+cuML,RTX 6000 Ada,float,zipf,weighted,64,1,0.88,false
+cuML,RTX 6000 Ada,float,zipf,weighted,64,2,0.95,false
+cuML,RTX 6000 Ada,float,zipf,weighted,64,4,1.02,false
+cuML,RTX 6000 Ada,float,zipf,weighted,64,8,0.99,false
+cuML,RTX 6000 Ada,float,zipf,weighted,64,16,0.98,false
+cuML,RTX 6000 Ada,float,zipf,weighted,64,32,0.96,false
+cuML,RTX 6000 Ada,float,zipf,weighted,64,64,0.93,false
+cuML,RTX 6000 Ada,float,zipf,weighted,64,100,1.12,true
+cuML,RTX 6000 Ada,float,zipf,weighted,128,1,0.34,true
+cuML,RTX 6000 Ada,float,zipf,weighted,128,2,0.38,true
+cuML,RTX 6000 Ada,float,zipf,weighted,128,4,0.42,true
+cuML,RTX 6000 Ada,float,zipf,weighted,128,8,0.47,true
+cuML,RTX 6000 Ada,float,zipf,weighted,128,16,0.66,true
+cuML,RTX 6000 Ada,float,zipf,weighted,128,32,0.97,true
+cuML,RTX 6000 Ada,float,zipf,weighted,128,64,1.09,true
+cuML,RTX 6000 Ada,float,zipf,weighted,128,100,1.11,true
+cuML,RTX 6000 Ada,double,uniform,unweighted,1,1,1.03,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,1,2,1.02,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,1,4,1.02,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,1,8,1.02,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,1,16,1.00,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,1,32,1.00,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,1,64,0.99,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,1,100,1.00,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,2,1,1.00,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,2,2,1.00,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,2,4,1.02,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,2,8,1.01,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,2,16,1.01,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,2,32,1.00,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,2,64,0.99,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,2,100,1.00,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,4,1,0.99,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,4,2,1.00,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,4,4,1.02,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,4,8,1.01,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,4,16,1.01,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,4,32,0.99,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,4,64,0.99,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,4,100,1.00,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,8,1,0.97,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,8,2,1.02,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,8,4,1.01,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,8,8,1.02,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,8,16,1.01,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,8,32,1.00,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,8,64,1.00,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,8,100,1.00,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,16,1,1.00,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,16,2,1.01,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,16,4,1.02,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,16,8,1.01,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,16,16,1.00,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,16,32,1.00,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,16,64,0.99,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,16,100,0.99,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,32,1,0.87,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,32,2,0.98,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,32,4,1.01,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,32,8,1.00,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,32,16,1.00,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,32,32,0.97,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,32,64,0.96,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,32,100,1.03,true
+cuML,RTX 6000 Ada,double,uniform,unweighted,64,1,0.92,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,64,2,1.00,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,64,4,0.99,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,64,8,1.01,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,64,16,1.00,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,64,32,0.95,false
+cuML,RTX 6000 Ada,double,uniform,unweighted,64,64,1.02,true
+cuML,RTX 6000 Ada,double,uniform,unweighted,64,100,1.02,true
+cuML,RTX 6000 Ada,double,uniform,unweighted,128,1,0.35,true
+cuML,RTX 6000 Ada,double,uniform,unweighted,128,2,0.49,true
+cuML,RTX 6000 Ada,double,uniform,unweighted,128,4,0.98,true
+cuML,RTX 6000 Ada,double,uniform,unweighted,128,8,1.00,true
+cuML,RTX 6000 Ada,double,uniform,unweighted,128,16,1.04,true
+cuML,RTX 6000 Ada,double,uniform,unweighted,128,32,1.03,true
+cuML,RTX 6000 Ada,double,uniform,unweighted,128,64,1.02,true
+cuML,RTX 6000 Ada,double,uniform,unweighted,128,100,1.02,true
+cuML,RTX 6000 Ada,double,uniform,weighted,1,1,1.02,false
+cuML,RTX 6000 Ada,double,uniform,weighted,1,2,1.03,false
+cuML,RTX 6000 Ada,double,uniform,weighted,1,4,1.01,false
+cuML,RTX 6000 Ada,double,uniform,weighted,1,8,1.02,false
+cuML,RTX 6000 Ada,double,uniform,weighted,1,16,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,1,32,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,1,64,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,1,100,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,2,1,1.02,false
+cuML,RTX 6000 Ada,double,uniform,weighted,2,2,1.03,false
+cuML,RTX 6000 Ada,double,uniform,weighted,2,4,1.01,false
+cuML,RTX 6000 Ada,double,uniform,weighted,2,8,1.01,false
+cuML,RTX 6000 Ada,double,uniform,weighted,2,16,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,2,32,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,2,64,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,2,100,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,4,1,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,4,2,1.02,false
+cuML,RTX 6000 Ada,double,uniform,weighted,4,4,1.01,false
+cuML,RTX 6000 Ada,double,uniform,weighted,4,8,1.01,false
+cuML,RTX 6000 Ada,double,uniform,weighted,4,16,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,4,32,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,4,64,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,4,100,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,8,1,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,8,2,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,8,4,1.01,false
+cuML,RTX 6000 Ada,double,uniform,weighted,8,8,1.02,false
+cuML,RTX 6000 Ada,double,uniform,weighted,8,16,1.01,false
+cuML,RTX 6000 Ada,double,uniform,weighted,8,32,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,8,64,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,8,100,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,16,1,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,16,2,1.02,false
+cuML,RTX 6000 Ada,double,uniform,weighted,16,4,1.02,false
+cuML,RTX 6000 Ada,double,uniform,weighted,16,8,1.01,false
+cuML,RTX 6000 Ada,double,uniform,weighted,16,16,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,16,32,0.99,false
+cuML,RTX 6000 Ada,double,uniform,weighted,16,64,0.99,false
+cuML,RTX 6000 Ada,double,uniform,weighted,16,100,0.99,false
+cuML,RTX 6000 Ada,double,uniform,weighted,32,1,0.92,false
+cuML,RTX 6000 Ada,double,uniform,weighted,32,2,0.98,false
+cuML,RTX 6000 Ada,double,uniform,weighted,32,4,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,32,8,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,32,16,0.99,false
+cuML,RTX 6000 Ada,double,uniform,weighted,32,32,0.97,false
+cuML,RTX 6000 Ada,double,uniform,weighted,32,64,0.97,false
+cuML,RTX 6000 Ada,double,uniform,weighted,32,100,1.03,true
+cuML,RTX 6000 Ada,double,uniform,weighted,64,1,0.96,false
+cuML,RTX 6000 Ada,double,uniform,weighted,64,2,1.00,false
+cuML,RTX 6000 Ada,double,uniform,weighted,64,4,0.98,false
+cuML,RTX 6000 Ada,double,uniform,weighted,64,8,1.01,false
+cuML,RTX 6000 Ada,double,uniform,weighted,64,16,1.01,false
+cuML,RTX 6000 Ada,double,uniform,weighted,64,32,0.95,false
+cuML,RTX 6000 Ada,double,uniform,weighted,64,64,1.02,true
+cuML,RTX 6000 Ada,double,uniform,weighted,64,100,1.03,true
+cuML,RTX 6000 Ada,double,uniform,weighted,128,1,0.32,true
+cuML,RTX 6000 Ada,double,uniform,weighted,128,2,0.43,true
+cuML,RTX 6000 Ada,double,uniform,weighted,128,4,0.95,true
+cuML,RTX 6000 Ada,double,uniform,weighted,128,8,0.97,true
+cuML,RTX 6000 Ada,double,uniform,weighted,128,16,1.01,true
+cuML,RTX 6000 Ada,double,uniform,weighted,128,32,1.02,true
+cuML,RTX 6000 Ada,double,uniform,weighted,128,64,1.02,true
+cuML,RTX 6000 Ada,double,uniform,weighted,128,100,1.02,true
+cuML,RTX 6000 Ada,double,zipf,unweighted,1,1,1.03,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,1,2,1.04,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,1,4,1.02,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,1,8,1.02,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,1,16,1.01,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,1,32,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,1,64,0.99,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,1,100,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,2,1,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,2,2,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,2,4,1.02,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,2,8,1.01,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,2,16,1.01,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,2,32,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,2,64,0.99,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,2,100,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,4,1,0.97,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,4,2,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,4,4,1.02,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,4,8,1.03,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,4,16,1.01,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,4,32,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,4,64,0.99,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,4,100,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,8,1,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,8,2,1.02,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,8,4,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,8,8,1.02,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,8,16,1.01,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,8,32,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,8,64,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,8,100,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,16,1,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,16,2,1.04,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,16,4,1.01,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,16,8,1.01,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,16,16,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,16,32,0.99,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,16,64,0.99,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,16,100,0.99,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,32,1,0.87,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,32,2,0.98,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,32,4,1.03,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,32,8,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,32,16,0.99,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,32,32,0.97,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,32,64,0.96,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,32,100,1.07,true
+cuML,RTX 6000 Ada,double,zipf,unweighted,64,1,0.94,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,64,2,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,64,4,0.99,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,64,8,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,64,16,1.00,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,64,32,0.95,false
+cuML,RTX 6000 Ada,double,zipf,unweighted,64,64,1.11,true
+cuML,RTX 6000 Ada,double,zipf,unweighted,64,100,1.07,true
+cuML,RTX 6000 Ada,double,zipf,unweighted,128,1,0.35,true
+cuML,RTX 6000 Ada,double,zipf,unweighted,128,2,0.51,true
+cuML,RTX 6000 Ada,double,zipf,unweighted,128,4,0.98,true
+cuML,RTX 6000 Ada,double,zipf,unweighted,128,8,1.02,true
+cuML,RTX 6000 Ada,double,zipf,unweighted,128,16,1.09,true
+cuML,RTX 6000 Ada,double,zipf,unweighted,128,32,1.09,true
+cuML,RTX 6000 Ada,double,zipf,unweighted,128,64,1.10,true
+cuML,RTX 6000 Ada,double,zipf,unweighted,128,100,1.06,true
+cuML,RTX 6000 Ada,double,zipf,weighted,1,1,1.02,false
+cuML,RTX 6000 Ada,double,zipf,weighted,1,2,1.03,false
+cuML,RTX 6000 Ada,double,zipf,weighted,1,4,1.01,false
+cuML,RTX 6000 Ada,double,zipf,weighted,1,8,1.01,false
+cuML,RTX 6000 Ada,double,zipf,weighted,1,16,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,1,32,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,1,64,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,1,100,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,2,1,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,2,2,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,2,4,1.01,false
+cuML,RTX 6000 Ada,double,zipf,weighted,2,8,1.02,false
+cuML,RTX 6000 Ada,double,zipf,weighted,2,16,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,2,32,0.99,false
+cuML,RTX 6000 Ada,double,zipf,weighted,2,64,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,2,100,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,4,1,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,4,2,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,4,4,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,4,8,1.01,false
+cuML,RTX 6000 Ada,double,zipf,weighted,4,16,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,4,32,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,4,64,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,4,100,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,8,1,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,8,2,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,8,4,1.01,false
+cuML,RTX 6000 Ada,double,zipf,weighted,8,8,1.02,false
+cuML,RTX 6000 Ada,double,zipf,weighted,8,16,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,8,32,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,8,64,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,8,100,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,16,1,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,16,2,1.02,false
+cuML,RTX 6000 Ada,double,zipf,weighted,16,4,1.03,false
+cuML,RTX 6000 Ada,double,zipf,weighted,16,8,1.01,false
+cuML,RTX 6000 Ada,double,zipf,weighted,16,16,1.01,false
+cuML,RTX 6000 Ada,double,zipf,weighted,16,32,0.99,false
+cuML,RTX 6000 Ada,double,zipf,weighted,16,64,0.99,false
+cuML,RTX 6000 Ada,double,zipf,weighted,16,100,0.99,false
+cuML,RTX 6000 Ada,double,zipf,weighted,32,1,0.92,false
+cuML,RTX 6000 Ada,double,zipf,weighted,32,2,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,32,4,1.01,false
+cuML,RTX 6000 Ada,double,zipf,weighted,32,8,1.00,false
+cuML,RTX 6000 Ada,double,zipf,weighted,32,16,0.99,false
+cuML,RTX 6000 Ada,double,zipf,weighted,32,32,0.97,false
+cuML,RTX 6000 Ada,double,zipf,weighted,32,64,0.97,false
+cuML,RTX 6000 Ada,double,zipf,weighted,32,100,1.07,true
+cuML,RTX 6000 Ada,double,zipf,weighted,64,1,0.96,false
+cuML,RTX 6000 Ada,double,zipf,weighted,64,2,0.98,false
+cuML,RTX 6000 Ada,double,zipf,weighted,64,4,0.98,false
+cuML,RTX 6000 Ada,double,zipf,weighted,64,8,1.01,false
+cuML,RTX 6000 Ada,double,zipf,weighted,64,16,1.01,false
+cuML,RTX 6000 Ada,double,zipf,weighted,64,32,0.95,false
+cuML,RTX 6000 Ada,double,zipf,weighted,64,64,1.11,true
+cuML,RTX 6000 Ada,double,zipf,weighted,64,100,1.07,true
+cuML,RTX 6000 Ada,double,zipf,weighted,128,1,0.35,true
+cuML,RTX 6000 Ada,double,zipf,weighted,128,2,0.46,true
+cuML,RTX 6000 Ada,double,zipf,weighted,128,4,0.94,true
+cuML,RTX 6000 Ada,double,zipf,weighted,128,8,1.00,true
+cuML,RTX 6000 Ada,double,zipf,weighted,128,16,1.07,true
+cuML,RTX 6000 Ada,double,zipf,weighted,128,32,1.08,true
+cuML,RTX 6000 Ada,double,zipf,weighted,128,64,1.10,true
+cuML,RTX 6000 Ada,double,zipf,weighted,128,100,1.05,true
+cuML,GB10,float,uniform,unweighted,1,1,0.93,false
+cuML,GB10,float,uniform,unweighted,1,2,0.92,false
+cuML,GB10,float,uniform,unweighted,1,4,0.96,false
+cuML,GB10,float,uniform,unweighted,1,8,1.00,false
+cuML,GB10,float,uniform,unweighted,1,16,1.04,false
+cuML,GB10,float,uniform,unweighted,1,32,1.03,false
+cuML,GB10,float,uniform,unweighted,1,64,1.07,false
+cuML,GB10,float,uniform,unweighted,1,100,1.08,false
+cuML,GB10,float,uniform,unweighted,2,1,0.92,false
+cuML,GB10,float,uniform,unweighted,2,2,0.92,false
+cuML,GB10,float,uniform,unweighted,2,4,0.98,false
+cuML,GB10,float,uniform,unweighted,2,8,1.00,false
+cuML,GB10,float,uniform,unweighted,2,16,1.03,false
+cuML,GB10,float,uniform,unweighted,2,32,1.06,false
+cuML,GB10,float,uniform,unweighted,2,64,1.11,false
+cuML,GB10,float,uniform,unweighted,2,100,1.06,false
+cuML,GB10,float,uniform,unweighted,4,1,0.93,false
+cuML,GB10,float,uniform,unweighted,4,2,0.91,false
+cuML,GB10,float,uniform,unweighted,4,4,0.97,false
+cuML,GB10,float,uniform,unweighted,4,8,1.01,false
+cuML,GB10,float,uniform,unweighted,4,16,1.03,false
+cuML,GB10,float,uniform,unweighted,4,32,1.03,false
+cuML,GB10,float,uniform,unweighted,4,64,1.09,false
+cuML,GB10,float,uniform,unweighted,4,100,1.08,false
+cuML,GB10,float,uniform,unweighted,8,1,0.95,false
+cuML,GB10,float,uniform,unweighted,8,2,0.93,false
+cuML,GB10,float,uniform,unweighted,8,4,0.93,false
+cuML,GB10,float,uniform,unweighted,8,8,1.00,false
+cuML,GB10,float,uniform,unweighted,8,16,1.02,false
+cuML,GB10,float,uniform,unweighted,8,32,1.03,false
+cuML,GB10,float,uniform,unweighted,8,64,1.07,false
+cuML,GB10,float,uniform,unweighted,8,100,1.07,false
+cuML,GB10,float,uniform,unweighted,16,1,0.95,false
+cuML,GB10,float,uniform,unweighted,16,2,0.92,false
+cuML,GB10,float,uniform,unweighted,16,4,0.98,false
+cuML,GB10,float,uniform,unweighted,16,8,0.99,false
+cuML,GB10,float,uniform,unweighted,16,16,1.03,false
+cuML,GB10,float,uniform,unweighted,16,32,1.05,false
+cuML,GB10,float,uniform,unweighted,16,64,1.07,false
+cuML,GB10,float,uniform,unweighted,16,100,1.07,false
+cuML,GB10,float,uniform,unweighted,32,1,0.97,false
+cuML,GB10,float,uniform,unweighted,32,2,0.92,false
+cuML,GB10,float,uniform,unweighted,32,4,0.97,false
+cuML,GB10,float,uniform,unweighted,32,8,1.00,false
+cuML,GB10,float,uniform,unweighted,32,16,1.03,false
+cuML,GB10,float,uniform,unweighted,32,32,1.04,false
+cuML,GB10,float,uniform,unweighted,32,64,1.08,false
+cuML,GB10,float,uniform,unweighted,32,100,1.07,false
+cuML,GB10,float,uniform,unweighted,64,1,0.97,false
+cuML,GB10,float,uniform,unweighted,64,2,0.95,false
+cuML,GB10,float,uniform,unweighted,64,4,0.96,false
+cuML,GB10,float,uniform,unweighted,64,8,1.07,false
+cuML,GB10,float,uniform,unweighted,64,16,1.04,false
+cuML,GB10,float,uniform,unweighted,64,32,1.04,false
+cuML,GB10,float,uniform,unweighted,64,64,1.10,false
+cuML,GB10,float,uniform,unweighted,64,100,1.03,true
+cuML,GB10,float,uniform,unweighted,128,1,0.29,true
+cuML,GB10,float,uniform,unweighted,128,2,0.37,true
+cuML,GB10,float,uniform,unweighted,128,4,0.47,true
+cuML,GB10,float,uniform,unweighted,128,8,0.52,true
+cuML,GB10,float,uniform,unweighted,128,16,0.76,true
+cuML,GB10,float,uniform,unweighted,128,32,1.00,true
+cuML,GB10,float,uniform,unweighted,128,64,1.06,true
+cuML,GB10,float,uniform,unweighted,128,100,1.05,true
+cuML,GB10,float,uniform,weighted,1,1,0.93,false
+cuML,GB10,float,uniform,weighted,1,2,0.93,false
+cuML,GB10,float,uniform,weighted,1,4,0.98,false
+cuML,GB10,float,uniform,weighted,1,8,0.98,false
+cuML,GB10,float,uniform,weighted,1,16,1.01,false
+cuML,GB10,float,uniform,weighted,1,32,1.04,false
+cuML,GB10,float,uniform,weighted,1,64,1.06,false
+cuML,GB10,float,uniform,weighted,1,100,1.06,false
+cuML,GB10,float,uniform,weighted,2,1,0.94,false
+cuML,GB10,float,uniform,weighted,2,2,0.93,false
+cuML,GB10,float,uniform,weighted,2,4,0.98,false
+cuML,GB10,float,uniform,weighted,2,8,0.98,false
+cuML,GB10,float,uniform,weighted,2,16,1.02,false
+cuML,GB10,float,uniform,weighted,2,32,1.02,false
+cuML,GB10,float,uniform,weighted,2,64,1.05,false
+cuML,GB10,float,uniform,weighted,2,100,1.06,false
+cuML,GB10,float,uniform,weighted,4,1,0.94,false
+cuML,GB10,float,uniform,weighted,4,2,0.93,false
+cuML,GB10,float,uniform,weighted,4,4,0.98,false
+cuML,GB10,float,uniform,weighted,4,8,0.99,false
+cuML,GB10,float,uniform,weighted,4,16,1.02,false
+cuML,GB10,float,uniform,weighted,4,32,0.98,false
+cuML,GB10,float,uniform,weighted,4,64,1.06,false
+cuML,GB10,float,uniform,weighted,4,100,1.06,false
+cuML,GB10,float,uniform,weighted,8,1,0.95,false
+cuML,GB10,float,uniform,weighted,8,2,0.94,false
+cuML,GB10,float,uniform,weighted,8,4,0.98,false
+cuML,GB10,float,uniform,weighted,8,8,1.00,false
+cuML,GB10,float,uniform,weighted,8,16,1.02,false
+cuML,GB10,float,uniform,weighted,8,32,1.03,false
+cuML,GB10,float,uniform,weighted,8,64,1.06,false
+cuML,GB10,float,uniform,weighted,8,100,1.07,false
+cuML,GB10,float,uniform,weighted,16,1,0.95,false
+cuML,GB10,float,uniform,weighted,16,2,0.94,false
+cuML,GB10,float,uniform,weighted,16,4,0.99,false
+cuML,GB10,float,uniform,weighted,16,8,0.99,false
+cuML,GB10,float,uniform,weighted,16,16,1.02,false
+cuML,GB10,float,uniform,weighted,16,32,1.04,false
+cuML,GB10,float,uniform,weighted,16,64,1.08,false
+cuML,GB10,float,uniform,weighted,16,100,1.06,false
+cuML,GB10,float,uniform,weighted,32,1,0.95,false
+cuML,GB10,float,uniform,weighted,32,2,0.93,false
+cuML,GB10,float,uniform,weighted,32,4,0.99,false
+cuML,GB10,float,uniform,weighted,32,8,1.00,false
+cuML,GB10,float,uniform,weighted,32,16,1.02,false
+cuML,GB10,float,uniform,weighted,32,32,1.03,false
+cuML,GB10,float,uniform,weighted,32,64,1.06,false
+cuML,GB10,float,uniform,weighted,32,100,1.04,false
+cuML,GB10,float,uniform,weighted,64,1,0.97,false
+cuML,GB10,float,uniform,weighted,64,2,0.96,false
+cuML,GB10,float,uniform,weighted,64,4,0.98,false
+cuML,GB10,float,uniform,weighted,64,8,1.02,false
+cuML,GB10,float,uniform,weighted,64,16,0.99,false
+cuML,GB10,float,uniform,weighted,64,32,1.01,false
+cuML,GB10,float,uniform,weighted,64,64,1.06,false
+cuML,GB10,float,uniform,weighted,64,100,1.06,true
+cuML,GB10,float,uniform,weighted,128,1,0.40,true
+cuML,GB10,float,uniform,weighted,128,2,0.43,true
+cuML,GB10,float,uniform,weighted,128,4,0.45,true
+cuML,GB10,float,uniform,weighted,128,8,0.50,true
+cuML,GB10,float,uniform,weighted,128,16,0.73,true
+cuML,GB10,float,uniform,weighted,128,32,0.93,true
+cuML,GB10,float,uniform,weighted,128,64,1.06,true
+cuML,GB10,float,uniform,weighted,128,100,1.07,true
+cuML,GB10,float,zipf,unweighted,1,1,0.95,false
+cuML,GB10,float,zipf,unweighted,1,2,0.91,false
+cuML,GB10,float,zipf,unweighted,1,4,0.97,false
+cuML,GB10,float,zipf,unweighted,1,8,1.05,false
+cuML,GB10,float,zipf,unweighted,1,16,1.03,false
+cuML,GB10,float,zipf,unweighted,1,32,1.03,false
+cuML,GB10,float,zipf,unweighted,1,64,1.07,false
+cuML,GB10,float,zipf,unweighted,1,100,1.06,false
+cuML,GB10,float,zipf,unweighted,2,1,0.94,false
+cuML,GB10,float,zipf,unweighted,2,2,0.92,false
+cuML,GB10,float,zipf,unweighted,2,4,0.98,false
+cuML,GB10,float,zipf,unweighted,2,8,1.00,false
+cuML,GB10,float,zipf,unweighted,2,16,1.03,false
+cuML,GB10,float,zipf,unweighted,2,32,1.03,false
+cuML,GB10,float,zipf,unweighted,2,64,1.07,false
+cuML,GB10,float,zipf,unweighted,2,100,1.01,false
+cuML,GB10,float,zipf,unweighted,4,1,0.94,false
+cuML,GB10,float,zipf,unweighted,4,2,0.93,false
+cuML,GB10,float,zipf,unweighted,4,4,0.97,false
+cuML,GB10,float,zipf,unweighted,4,8,1.00,false
+cuML,GB10,float,zipf,unweighted,4,16,1.04,false
+cuML,GB10,float,zipf,unweighted,4,32,1.04,false
+cuML,GB10,float,zipf,unweighted,4,64,1.07,false
+cuML,GB10,float,zipf,unweighted,4,100,1.07,false
+cuML,GB10,float,zipf,unweighted,8,1,0.95,false
+cuML,GB10,float,zipf,unweighted,8,2,0.93,false
+cuML,GB10,float,zipf,unweighted,8,4,0.97,false
+cuML,GB10,float,zipf,unweighted,8,8,1.00,false
+cuML,GB10,float,zipf,unweighted,8,16,1.01,false
+cuML,GB10,float,zipf,unweighted,8,32,1.03,false
+cuML,GB10,float,zipf,unweighted,8,64,1.07,false
+cuML,GB10,float,zipf,unweighted,8,100,1.07,false
+cuML,GB10,float,zipf,unweighted,16,1,0.95,false
+cuML,GB10,float,zipf,unweighted,16,2,0.92,false
+cuML,GB10,float,zipf,unweighted,16,4,0.97,false
+cuML,GB10,float,zipf,unweighted,16,8,1.00,false
+cuML,GB10,float,zipf,unweighted,16,16,1.03,false
+cuML,GB10,float,zipf,unweighted,16,32,1.04,false
+cuML,GB10,float,zipf,unweighted,16,64,1.07,false
+cuML,GB10,float,zipf,unweighted,16,100,1.07,false
+cuML,GB10,float,zipf,unweighted,32,1,0.98,false
+cuML,GB10,float,zipf,unweighted,32,2,0.93,false
+cuML,GB10,float,zipf,unweighted,32,4,0.97,false
+cuML,GB10,float,zipf,unweighted,32,8,0.98,false
+cuML,GB10,float,zipf,unweighted,32,16,1.03,false
+cuML,GB10,float,zipf,unweighted,32,32,1.05,false
+cuML,GB10,float,zipf,unweighted,32,64,1.07,false
+cuML,GB10,float,zipf,unweighted,32,100,1.09,false
+cuML,GB10,float,zipf,unweighted,64,1,0.98,false
+cuML,GB10,float,zipf,unweighted,64,2,0.97,false
+cuML,GB10,float,zipf,unweighted,64,4,0.98,false
+cuML,GB10,float,zipf,unweighted,64,8,1.03,false
+cuML,GB10,float,zipf,unweighted,64,16,1.04,false
+cuML,GB10,float,zipf,unweighted,64,32,1.04,false
+cuML,GB10,float,zipf,unweighted,64,64,1.03,false
+cuML,GB10,float,zipf,unweighted,64,100,1.09,true
+cuML,GB10,float,zipf,unweighted,128,1,0.29,true
+cuML,GB10,float,zipf,unweighted,128,2,0.38,true
+cuML,GB10,float,zipf,unweighted,128,4,0.48,true
+cuML,GB10,float,zipf,unweighted,128,8,0.52,true
+cuML,GB10,float,zipf,unweighted,128,16,0.79,true
+cuML,GB10,float,zipf,unweighted,128,32,1.00,true
+cuML,GB10,float,zipf,unweighted,128,64,1.07,true
+cuML,GB10,float,zipf,unweighted,128,100,1.09,true
+cuML,GB10,float,zipf,weighted,1,1,0.90,false
+cuML,GB10,float,zipf,weighted,1,2,0.94,false
+cuML,GB10,float,zipf,weighted,1,4,0.98,false
+cuML,GB10,float,zipf,weighted,1,8,0.99,false
+cuML,GB10,float,zipf,weighted,1,16,1.01,false
+cuML,GB10,float,zipf,weighted,1,32,1.02,false
+cuML,GB10,float,zipf,weighted,1,64,1.05,false
+cuML,GB10,float,zipf,weighted,1,100,1.06,false
+cuML,GB10,float,zipf,weighted,2,1,0.93,false
+cuML,GB10,float,zipf,weighted,2,2,0.93,false
+cuML,GB10,float,zipf,weighted,2,4,0.98,false
+cuML,GB10,float,zipf,weighted,2,8,0.99,false
+cuML,GB10,float,zipf,weighted,2,16,1.04,false
+cuML,GB10,float,zipf,weighted,2,32,1.02,false
+cuML,GB10,float,zipf,weighted,2,64,1.06,false
+cuML,GB10,float,zipf,weighted,2,100,1.06,false
+cuML,GB10,float,zipf,weighted,4,1,0.93,false
+cuML,GB10,float,zipf,weighted,4,2,0.94,false
+cuML,GB10,float,zipf,weighted,4,4,0.97,false
+cuML,GB10,float,zipf,weighted,4,8,1.01,false
+cuML,GB10,float,zipf,weighted,4,16,1.02,false
+cuML,GB10,float,zipf,weighted,4,32,1.02,false
+cuML,GB10,float,zipf,weighted,4,64,1.06,false
+cuML,GB10,float,zipf,weighted,4,100,1.07,false
+cuML,GB10,float,zipf,weighted,8,1,0.95,false
+cuML,GB10,float,zipf,weighted,8,2,0.94,false
+cuML,GB10,float,zipf,weighted,8,4,0.99,false
+cuML,GB10,float,zipf,weighted,8,8,1.00,false
+cuML,GB10,float,zipf,weighted,8,16,1.00,false
+cuML,GB10,float,zipf,weighted,8,32,1.04,false
+cuML,GB10,float,zipf,weighted,8,64,1.09,false
+cuML,GB10,float,zipf,weighted,8,100,1.06,false
+cuML,GB10,float,zipf,weighted,16,1,0.94,false
+cuML,GB10,float,zipf,weighted,16,2,0.94,false
+cuML,GB10,float,zipf,weighted,16,4,0.98,false
+cuML,GB10,float,zipf,weighted,16,8,1.00,false
+cuML,GB10,float,zipf,weighted,16,16,1.02,false
+cuML,GB10,float,zipf,weighted,16,32,1.03,false
+cuML,GB10,float,zipf,weighted,16,64,1.06,false
+cuML,GB10,float,zipf,weighted,16,100,1.07,false
+cuML,GB10,float,zipf,weighted,32,1,0.96,false
+cuML,GB10,float,zipf,weighted,32,2,0.94,false
+cuML,GB10,float,zipf,weighted,32,4,1.00,false
+cuML,GB10,float,zipf,weighted,32,8,1.03,false
+cuML,GB10,float,zipf,weighted,32,16,1.01,false
+cuML,GB10,float,zipf,weighted,32,32,1.03,false
+cuML,GB10,float,zipf,weighted,32,64,1.07,false
+cuML,GB10,float,zipf,weighted,32,100,1.07,false
+cuML,GB10,float,zipf,weighted,64,1,0.97,false
+cuML,GB10,float,zipf,weighted,64,2,0.96,false
+cuML,GB10,float,zipf,weighted,64,4,0.97,false
+cuML,GB10,float,zipf,weighted,64,8,1.01,false
+cuML,GB10,float,zipf,weighted,64,16,0.96,false
+cuML,GB10,float,zipf,weighted,64,32,1.01,false
+cuML,GB10,float,zipf,weighted,64,64,1.07,false
+cuML,GB10,float,zipf,weighted,64,100,1.09,true
+cuML,GB10,float,zipf,weighted,128,1,0.41,true
+cuML,GB10,float,zipf,weighted,128,2,0.44,true
+cuML,GB10,float,zipf,weighted,128,4,0.47,true
+cuML,GB10,float,zipf,weighted,128,8,0.50,true
+cuML,GB10,float,zipf,weighted,128,16,0.71,true
+cuML,GB10,float,zipf,weighted,128,32,0.91,true
+cuML,GB10,float,zipf,weighted,128,64,1.07,true
+cuML,GB10,float,zipf,weighted,128,100,1.08,true
+cuML,GB10,double,uniform,unweighted,1,1,0.94,false
+cuML,GB10,double,uniform,unweighted,1,2,0.95,false
+cuML,GB10,double,uniform,unweighted,1,4,0.99,false
+cuML,GB10,double,uniform,unweighted,1,8,1.02,false
+cuML,GB10,double,uniform,unweighted,1,16,1.04,false
+cuML,GB10,double,uniform,unweighted,1,32,1.07,false
+cuML,GB10,double,uniform,unweighted,1,64,1.05,false
+cuML,GB10,double,uniform,unweighted,1,100,0.99,false
+cuML,GB10,double,uniform,unweighted,2,1,0.94,false
+cuML,GB10,double,uniform,unweighted,2,2,0.95,false
+cuML,GB10,double,uniform,unweighted,2,4,0.98,false
+cuML,GB10,double,uniform,unweighted,2,8,1.02,false
+cuML,GB10,double,uniform,unweighted,2,16,1.04,false
+cuML,GB10,double,uniform,unweighted,2,32,1.07,false
+cuML,GB10,double,uniform,unweighted,2,64,1.09,false
+cuML,GB10,double,uniform,unweighted,2,100,1.05,false
+cuML,GB10,double,uniform,unweighted,4,1,0.95,false
+cuML,GB10,double,uniform,unweighted,4,2,0.95,false
+cuML,GB10,double,uniform,unweighted,4,4,1.00,false
+cuML,GB10,double,uniform,unweighted,4,8,1.01,false
+cuML,GB10,double,uniform,unweighted,4,16,1.04,false
+cuML,GB10,double,uniform,unweighted,4,32,1.06,false
+cuML,GB10,double,uniform,unweighted,4,64,1.11,false
+cuML,GB10,double,uniform,unweighted,4,100,1.11,false
+cuML,GB10,double,uniform,unweighted,8,1,0.94,false
+cuML,GB10,double,uniform,unweighted,8,2,0.96,false
+cuML,GB10,double,uniform,unweighted,8,4,1.01,false
+cuML,GB10,double,uniform,unweighted,8,8,1.02,false
+cuML,GB10,double,uniform,unweighted,8,16,1.04,false
+cuML,GB10,double,uniform,unweighted,8,32,1.04,false
+cuML,GB10,double,uniform,unweighted,8,64,1.04,false
+cuML,GB10,double,uniform,unweighted,8,100,1.03,false
+cuML,GB10,double,uniform,unweighted,16,1,1.02,false
+cuML,GB10,double,uniform,unweighted,16,2,0.96,false
+cuML,GB10,double,uniform,unweighted,16,4,1.00,false
+cuML,GB10,double,uniform,unweighted,16,8,1.02,false
+cuML,GB10,double,uniform,unweighted,16,16,1.04,false
+cuML,GB10,double,uniform,unweighted,16,32,1.07,false
+cuML,GB10,double,uniform,unweighted,16,64,1.05,false
+cuML,GB10,double,uniform,unweighted,16,100,1.05,false
+cuML,GB10,double,uniform,unweighted,32,1,0.98,false
+cuML,GB10,double,uniform,unweighted,32,2,0.99,false
+cuML,GB10,double,uniform,unweighted,32,4,1.01,false
+cuML,GB10,double,uniform,unweighted,32,8,1.01,false
+cuML,GB10,double,uniform,unweighted,32,16,1.03,false
+cuML,GB10,double,uniform,unweighted,32,32,1.06,false
+cuML,GB10,double,uniform,unweighted,32,64,1.06,false
+cuML,GB10,double,uniform,unweighted,32,100,1.11,true
+cuML,GB10,double,uniform,unweighted,64,1,0.98,false
+cuML,GB10,double,uniform,unweighted,64,2,0.97,false
+cuML,GB10,double,uniform,unweighted,64,4,1.00,false
+cuML,GB10,double,uniform,unweighted,64,8,1.02,false
+cuML,GB10,double,uniform,unweighted,64,16,1.01,false
+cuML,GB10,double,uniform,unweighted,64,32,1.09,false
+cuML,GB10,double,uniform,unweighted,64,64,1.06,true
+cuML,GB10,double,uniform,unweighted,64,100,1.06,true
+cuML,GB10,double,uniform,unweighted,128,1,0.17,true
+cuML,GB10,double,uniform,unweighted,128,2,0.40,true
+cuML,GB10,double,uniform,unweighted,128,4,0.87,true
+cuML,GB10,double,uniform,unweighted,128,8,0.96,true
+cuML,GB10,double,uniform,unweighted,128,16,1.01,true
+cuML,GB10,double,uniform,unweighted,128,32,1.05,true
+cuML,GB10,double,uniform,unweighted,128,64,1.06,true
+cuML,GB10,double,uniform,unweighted,128,100,1.10,true
+cuML,GB10,double,uniform,weighted,1,1,0.94,false
+cuML,GB10,double,uniform,weighted,1,2,0.97,false
+cuML,GB10,double,uniform,weighted,1,4,1.00,false
+cuML,GB10,double,uniform,weighted,1,8,1.02,false
+cuML,GB10,double,uniform,weighted,1,16,1.06,false
+cuML,GB10,double,uniform,weighted,1,32,1.06,false
+cuML,GB10,double,uniform,weighted,1,64,1.07,false
+cuML,GB10,double,uniform,weighted,1,100,1.03,false
+cuML,GB10,double,uniform,weighted,2,1,0.94,false
+cuML,GB10,double,uniform,weighted,2,2,0.96,false
+cuML,GB10,double,uniform,weighted,2,4,1.01,false
+cuML,GB10,double,uniform,weighted,2,8,0.99,false
+cuML,GB10,double,uniform,weighted,2,16,1.04,false
+cuML,GB10,double,uniform,weighted,2,32,1.12,false
+cuML,GB10,double,uniform,weighted,2,64,1.02,false
+cuML,GB10,double,uniform,weighted,2,100,1.03,false
+cuML,GB10,double,uniform,weighted,4,1,0.97,false
+cuML,GB10,double,uniform,weighted,4,2,0.97,false
+cuML,GB10,double,uniform,weighted,4,4,1.01,false
+cuML,GB10,double,uniform,weighted,4,8,1.01,false
+cuML,GB10,double,uniform,weighted,4,16,1.03,false
+cuML,GB10,double,uniform,weighted,4,32,1.06,false
+cuML,GB10,double,uniform,weighted,4,64,1.07,false
+cuML,GB10,double,uniform,weighted,4,100,1.01,false
+cuML,GB10,double,uniform,weighted,8,1,0.98,false
+cuML,GB10,double,uniform,weighted,8,2,0.97,false
+cuML,GB10,double,uniform,weighted,8,4,1.00,false
+cuML,GB10,double,uniform,weighted,8,8,1.02,false
+cuML,GB10,double,uniform,weighted,8,16,1.00,false
+cuML,GB10,double,uniform,weighted,8,32,1.03,false
+cuML,GB10,double,uniform,weighted,8,64,1.05,false
+cuML,GB10,double,uniform,weighted,8,100,1.06,false
+cuML,GB10,double,uniform,weighted,16,1,0.94,false
+cuML,GB10,double,uniform,weighted,16,2,0.98,false
+cuML,GB10,double,uniform,weighted,16,4,0.99,false
+cuML,GB10,double,uniform,weighted,16,8,1.03,false
+cuML,GB10,double,uniform,weighted,16,16,1.04,false
+cuML,GB10,double,uniform,weighted,16,32,1.07,false
+cuML,GB10,double,uniform,weighted,16,64,1.03,false
+cuML,GB10,double,uniform,weighted,16,100,1.05,false
+cuML,GB10,double,uniform,weighted,32,1,0.99,false
+cuML,GB10,double,uniform,weighted,32,2,1.00,false
+cuML,GB10,double,uniform,weighted,32,4,1.03,false
+cuML,GB10,double,uniform,weighted,32,8,0.99,false
+cuML,GB10,double,uniform,weighted,32,16,1.06,false
+cuML,GB10,double,uniform,weighted,32,32,1.06,false
+cuML,GB10,double,uniform,weighted,32,64,1.06,false
+cuML,GB10,double,uniform,weighted,32,100,1.04,true
+cuML,GB10,double,uniform,weighted,64,1,1.00,false
+cuML,GB10,double,uniform,weighted,64,2,1.00,false
+cuML,GB10,double,uniform,weighted,64,4,1.01,false
+cuML,GB10,double,uniform,weighted,64,8,1.01,false
+cuML,GB10,double,uniform,weighted,64,16,1.04,false
+cuML,GB10,double,uniform,weighted,64,32,1.10,false
+cuML,GB10,double,uniform,weighted,64,64,1.03,true
+cuML,GB10,double,uniform,weighted,64,100,1.05,true
+cuML,GB10,double,uniform,weighted,128,1,0.35,true
+cuML,GB10,double,uniform,weighted,128,2,0.40,true
+cuML,GB10,double,uniform,weighted,128,4,0.88,true
+cuML,GB10,double,uniform,weighted,128,8,0.97,true
+cuML,GB10,double,uniform,weighted,128,16,1.00,true
+cuML,GB10,double,uniform,weighted,128,32,1.05,true
+cuML,GB10,double,uniform,weighted,128,64,1.03,true
+cuML,GB10,double,uniform,weighted,128,100,1.03,true
+cuML,GB10,double,zipf,unweighted,1,1,0.95,false
+cuML,GB10,double,zipf,unweighted,1,2,0.95,false
+cuML,GB10,double,zipf,unweighted,1,4,1.00,false
+cuML,GB10,double,zipf,unweighted,1,8,1.02,false
+cuML,GB10,double,zipf,unweighted,1,16,1.04,false
+cuML,GB10,double,zipf,unweighted,1,32,1.07,false
+cuML,GB10,double,zipf,unweighted,1,64,1.00,false
+cuML,GB10,double,zipf,unweighted,1,100,1.04,false
+cuML,GB10,double,zipf,unweighted,2,1,0.94,false
+cuML,GB10,double,zipf,unweighted,2,2,0.95,false
+cuML,GB10,double,zipf,unweighted,2,4,0.99,false
+cuML,GB10,double,zipf,unweighted,2,8,1.02,false
+cuML,GB10,double,zipf,unweighted,2,16,1.04,false
+cuML,GB10,double,zipf,unweighted,2,32,1.07,false
+cuML,GB10,double,zipf,unweighted,2,64,1.05,false
+cuML,GB10,double,zipf,unweighted,2,100,1.05,false
+cuML,GB10,double,zipf,unweighted,4,1,0.94,false
+cuML,GB10,double,zipf,unweighted,4,2,0.95,false
+cuML,GB10,double,zipf,unweighted,4,4,1.00,false
+cuML,GB10,double,zipf,unweighted,4,8,1.02,false
+cuML,GB10,double,zipf,unweighted,4,16,1.04,false
+cuML,GB10,double,zipf,unweighted,4,32,1.11,false
+cuML,GB10,double,zipf,unweighted,4,64,1.04,false
+cuML,GB10,double,zipf,unweighted,4,100,1.05,false
+cuML,GB10,double,zipf,unweighted,8,1,0.94,false
+cuML,GB10,double,zipf,unweighted,8,2,0.96,false
+cuML,GB10,double,zipf,unweighted,8,4,1.00,false
+cuML,GB10,double,zipf,unweighted,8,8,1.02,false
+cuML,GB10,double,zipf,unweighted,8,16,1.03,false
+cuML,GB10,double,zipf,unweighted,8,32,1.06,false
+cuML,GB10,double,zipf,unweighted,8,64,1.06,false
+cuML,GB10,double,zipf,unweighted,8,100,1.05,false
+cuML,GB10,double,zipf,unweighted,16,1,1.02,false
+cuML,GB10,double,zipf,unweighted,16,2,0.96,false
+cuML,GB10,double,zipf,unweighted,16,4,1.00,false
+cuML,GB10,double,zipf,unweighted,16,8,1.03,false
+cuML,GB10,double,zipf,unweighted,16,16,1.06,false
+cuML,GB10,double,zipf,unweighted,16,32,1.10,false
+cuML,GB10,double,zipf,unweighted,16,64,1.05,false
+cuML,GB10,double,zipf,unweighted,16,100,1.05,false
+cuML,GB10,double,zipf,unweighted,32,1,0.96,false
+cuML,GB10,double,zipf,unweighted,32,2,0.98,false
+cuML,GB10,double,zipf,unweighted,32,4,1.02,false
+cuML,GB10,double,zipf,unweighted,32,8,1.03,false
+cuML,GB10,double,zipf,unweighted,32,16,1.04,false
+cuML,GB10,double,zipf,unweighted,32,32,1.03,false
+cuML,GB10,double,zipf,unweighted,32,64,1.06,false
+cuML,GB10,double,zipf,unweighted,32,100,1.05,true
+cuML,GB10,double,zipf,unweighted,64,1,0.96,false
+cuML,GB10,double,zipf,unweighted,64,2,0.98,false
+cuML,GB10,double,zipf,unweighted,64,4,1.00,false
+cuML,GB10,double,zipf,unweighted,64,8,1.01,false
+cuML,GB10,double,zipf,unweighted,64,16,1.03,false
+cuML,GB10,double,zipf,unweighted,64,32,1.09,false
+cuML,GB10,double,zipf,unweighted,64,64,1.05,true
+cuML,GB10,double,zipf,unweighted,64,100,1.05,true
+cuML,GB10,double,zipf,unweighted,128,1,0.18,true
+cuML,GB10,double,zipf,unweighted,128,2,0.41,true
+cuML,GB10,double,zipf,unweighted,128,4,0.87,true
+cuML,GB10,double,zipf,unweighted,128,8,0.99,true
+cuML,GB10,double,zipf,unweighted,128,16,1.02,true
+cuML,GB10,double,zipf,unweighted,128,32,1.06,true
+cuML,GB10,double,zipf,unweighted,128,64,1.05,true
+cuML,GB10,double,zipf,unweighted,128,100,1.04,true
+cuML,GB10,double,zipf,weighted,1,1,0.95,false
+cuML,GB10,double,zipf,weighted,1,2,0.97,false
+cuML,GB10,double,zipf,weighted,1,4,0.97,false
+cuML,GB10,double,zipf,weighted,1,8,1.02,false
+cuML,GB10,double,zipf,weighted,1,16,1.04,false
+cuML,GB10,double,zipf,weighted,1,32,1.06,false
+cuML,GB10,double,zipf,weighted,1,64,1.05,false
+cuML,GB10,double,zipf,weighted,1,100,1.04,false
+cuML,GB10,double,zipf,weighted,2,1,0.95,false
+cuML,GB10,double,zipf,weighted,2,2,0.97,false
+cuML,GB10,double,zipf,weighted,2,4,1.00,false
+cuML,GB10,double,zipf,weighted,2,8,1.03,false
+cuML,GB10,double,zipf,weighted,2,16,1.04,false
+cuML,GB10,double,zipf,weighted,2,32,1.06,false
+cuML,GB10,double,zipf,weighted,2,64,1.05,false
+cuML,GB10,double,zipf,weighted,2,100,1.05,false
+cuML,GB10,double,zipf,weighted,4,1,0.97,false
+cuML,GB10,double,zipf,weighted,4,2,0.98,false
+cuML,GB10,double,zipf,weighted,4,4,0.99,false
+cuML,GB10,double,zipf,weighted,4,8,1.00,false
+cuML,GB10,double,zipf,weighted,4,16,1.04,false
+cuML,GB10,double,zipf,weighted,4,32,1.06,false
+cuML,GB10,double,zipf,weighted,4,64,1.04,false
+cuML,GB10,double,zipf,weighted,4,100,1.04,false
+cuML,GB10,double,zipf,weighted,8,1,0.97,false
+cuML,GB10,double,zipf,weighted,8,2,0.97,false
+cuML,GB10,double,zipf,weighted,8,4,1.01,false
+cuML,GB10,double,zipf,weighted,8,8,1.03,false
+cuML,GB10,double,zipf,weighted,8,16,1.03,false
+cuML,GB10,double,zipf,weighted,8,32,1.06,false
+cuML,GB10,double,zipf,weighted,8,64,1.04,false
+cuML,GB10,double,zipf,weighted,8,100,1.04,false
+cuML,GB10,double,zipf,weighted,16,1,0.98,false
+cuML,GB10,double,zipf,weighted,16,2,0.98,false
+cuML,GB10,double,zipf,weighted,16,4,1.01,false
+cuML,GB10,double,zipf,weighted,16,8,1.01,false
+cuML,GB10,double,zipf,weighted,16,16,1.04,false
+cuML,GB10,double,zipf,weighted,16,32,1.08,false
+cuML,GB10,double,zipf,weighted,16,64,1.06,false
+cuML,GB10,double,zipf,weighted,16,100,1.08,false
+cuML,GB10,double,zipf,weighted,32,1,0.98,false
+cuML,GB10,double,zipf,weighted,32,2,1.00,false
+cuML,GB10,double,zipf,weighted,32,4,1.02,false
+cuML,GB10,double,zipf,weighted,32,8,1.03,false
+cuML,GB10,double,zipf,weighted,32,16,1.00,false
+cuML,GB10,double,zipf,weighted,32,32,1.05,false
+cuML,GB10,double,zipf,weighted,32,64,1.07,false
+cuML,GB10,double,zipf,weighted,32,100,1.06,true
+cuML,GB10,double,zipf,weighted,64,1,1.00,false
+cuML,GB10,double,zipf,weighted,64,2,1.00,false
+cuML,GB10,double,zipf,weighted,64,4,1.01,false
+cuML,GB10,double,zipf,weighted,64,8,1.02,false
+cuML,GB10,double,zipf,weighted,64,16,1.05,false
+cuML,GB10,double,zipf,weighted,64,32,1.09,false
+cuML,GB10,double,zipf,weighted,64,64,1.05,true
+cuML,GB10,double,zipf,weighted,64,100,1.04,true
+cuML,GB10,double,zipf,weighted,128,1,0.36,true
+cuML,GB10,double,zipf,weighted,128,2,0.42,true
+cuML,GB10,double,zipf,weighted,128,4,0.85,true
+cuML,GB10,double,zipf,weighted,128,8,0.97,true
+cuML,GB10,double,zipf,weighted,128,16,1.00,true
+cuML,GB10,double,zipf,weighted,128,32,1.06,true
+cuML,GB10,double,zipf,weighted,128,64,1.04,true
+cuML,GB10,double,zipf,weighted,128,100,1.04,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,10,1,1.00,false
+cuVS,RTX 6000 Ada,float,uniform,unweighted,10,4,1.00,false
+cuVS,RTX 6000 Ada,float,uniform,unweighted,10,16,1.01,false
+cuVS,RTX 6000 Ada,float,uniform,unweighted,10,64,1.00,false
+cuVS,RTX 6000 Ada,float,uniform,unweighted,10,128,1.00,false
+cuVS,RTX 6000 Ada,float,uniform,unweighted,10,256,0.98,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,10,1024,1.01,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,10,3072,1.05,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,100,1,0.93,false
+cuVS,RTX 6000 Ada,float,uniform,unweighted,100,4,0.94,false
+cuVS,RTX 6000 Ada,float,uniform,unweighted,100,16,0.97,false
+cuVS,RTX 6000 Ada,float,uniform,unweighted,100,64,1.02,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,100,128,1.02,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,100,256,1.03,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,100,1024,1.01,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,100,3072,1.01,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,1000,1,0.22,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,1000,4,0.89,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,1000,16,1.05,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,1000,64,1.12,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,1000,128,1.02,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,1000,256,1.03,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,1000,1024,1.01,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,1000,3072,1.01,false
+cuVS,RTX 6000 Ada,float,uniform,unweighted,10000,1,1.15,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,10000,4,1.22,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,10000,16,1.20,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,10000,64,1.14,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,10000,128,1.01,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,10000,256,1.00,true
+cuVS,RTX 6000 Ada,float,uniform,unweighted,10000,1024,1.00,false
+cuVS,RTX 6000 Ada,float,uniform,unweighted,10000,3072,1.01,false
+cuVS,RTX 6000 Ada,float,uniform,weighted,10,1,1.00,false
+cuVS,RTX 6000 Ada,float,uniform,weighted,10,4,1.00,false
+cuVS,RTX 6000 Ada,float,uniform,weighted,10,16,1.01,false
+cuVS,RTX 6000 Ada,float,uniform,weighted,10,64,0.99,false
+cuVS,RTX 6000 Ada,float,uniform,weighted,10,128,0.99,false
+cuVS,RTX 6000 Ada,float,uniform,weighted,10,256,0.99,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,10,1024,1.02,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,10,3072,1.06,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,100,1,1.00,false
+cuVS,RTX 6000 Ada,float,uniform,weighted,100,4,0.98,false
+cuVS,RTX 6000 Ada,float,uniform,weighted,100,16,0.97,false
+cuVS,RTX 6000 Ada,float,uniform,weighted,100,64,1.03,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,100,128,1.02,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,100,256,1.03,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,100,1024,1.01,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,100,3072,1.01,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,1000,1,0.28,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,1000,4,1.03,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,1000,16,1.04,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,1000,64,1.12,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,1000,128,1.02,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,1000,256,1.03,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,1000,1024,1.00,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,1000,3072,1.01,false
+cuVS,RTX 6000 Ada,float,uniform,weighted,10000,1,1.22,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,10000,4,1.17,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,10000,16,1.19,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,10000,64,1.15,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,10000,128,1.01,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,10000,256,1.00,true
+cuVS,RTX 6000 Ada,float,uniform,weighted,10000,1024,1.00,false
+cuVS,RTX 6000 Ada,float,uniform,weighted,10000,3072,1.01,false
+cuVS,RTX 6000 Ada,float,zipf,unweighted,10,1,1.00,false
+cuVS,RTX 6000 Ada,float,zipf,unweighted,10,4,1.00,false
+cuVS,RTX 6000 Ada,float,zipf,unweighted,10,16,1.01,false
+cuVS,RTX 6000 Ada,float,zipf,unweighted,10,64,1.00,false
+cuVS,RTX 6000 Ada,float,zipf,unweighted,10,128,1.00,false
+cuVS,RTX 6000 Ada,float,zipf,unweighted,10,256,0.97,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,10,1024,1.01,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,10,3072,1.05,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,100,1,0.93,false
+cuVS,RTX 6000 Ada,float,zipf,unweighted,100,4,0.96,false
+cuVS,RTX 6000 Ada,float,zipf,unweighted,100,16,0.97,false
+cuVS,RTX 6000 Ada,float,zipf,unweighted,100,64,1.09,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,100,128,1.10,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,100,256,1.23,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,100,1024,1.01,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,100,3072,1.01,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,1000,1,0.87,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,1000,4,0.40,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,1000,16,0.78,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,1000,64,0.50,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,1000,128,1.08,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,1000,256,1.18,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,1000,1024,1.02,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,1000,3072,1.01,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,10000,1,0.71,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,10000,4,0.53,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,10000,16,0.85,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,10000,64,0.63,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,10000,128,1.04,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,10000,256,1.05,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,10000,1024,1.01,true
+cuVS,RTX 6000 Ada,float,zipf,unweighted,10000,3072,1.01,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,10,1,1.00,false
+cuVS,RTX 6000 Ada,float,zipf,weighted,10,4,1.01,false
+cuVS,RTX 6000 Ada,float,zipf,weighted,10,16,1.01,false
+cuVS,RTX 6000 Ada,float,zipf,weighted,10,64,0.99,false
+cuVS,RTX 6000 Ada,float,zipf,weighted,10,128,0.99,false
+cuVS,RTX 6000 Ada,float,zipf,weighted,10,256,0.98,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,10,1024,1.02,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,10,3072,1.07,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,100,1,0.99,false
+cuVS,RTX 6000 Ada,float,zipf,weighted,100,4,0.98,false
+cuVS,RTX 6000 Ada,float,zipf,weighted,100,16,0.96,false
+cuVS,RTX 6000 Ada,float,zipf,weighted,100,64,1.08,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,100,128,1.10,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,100,256,1.23,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,100,1024,1.01,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,100,3072,1.01,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,1000,1,0.87,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,1000,4,0.40,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,1000,16,0.78,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,1000,64,0.51,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,1000,128,1.08,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,1000,256,1.17,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,1000,1024,1.02,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,1000,3072,1.01,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,10000,1,0.71,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,10000,4,0.53,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,10000,16,0.85,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,10000,64,0.63,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,10000,128,1.04,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,10000,256,1.05,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,10000,1024,1.01,true
+cuVS,RTX 6000 Ada,float,zipf,weighted,10000,3072,1.01,true
+cuVS,RTX 6000 Ada,double,uniform,unweighted,10,1,1.00,false
+cuVS,RTX 6000 Ada,double,uniform,unweighted,10,4,1.01,false
+cuVS,RTX 6000 Ada,double,uniform,unweighted,10,16,1.00,false
+cuVS,RTX 6000 Ada,double,uniform,unweighted,10,64,1.00,false
+cuVS,RTX 6000 Ada,double,uniform,unweighted,10,128,0.99,false
+cuVS,RTX 6000 Ada,double,uniform,unweighted,10,256,1.00,true
+cuVS,RTX 6000 Ada,double,uniform,unweighted,10,1024,1.01,true
+cuVS,RTX 6000 Ada,double,uniform,unweighted,10,3072,,
+cuVS,RTX 6000 Ada,double,uniform,unweighted,100,1,0.96,false
+cuVS,RTX 6000 Ada,double,uniform,unweighted,100,4,2.13,false
+cuVS,RTX 6000 Ada,double,uniform,unweighted,100,16,1.00,false
+cuVS,RTX 6000 Ada,double,uniform,unweighted,100,64,1.02,true
+cuVS,RTX 6000 Ada,double,uniform,unweighted,100,128,1.03,true
+cuVS,RTX 6000 Ada,double,uniform,unweighted,100,256,1.01,true
+cuVS,RTX 6000 Ada,double,uniform,unweighted,100,1024,1.01,true
+cuVS,RTX 6000 Ada,double,uniform,unweighted,100,3072,,
+cuVS,RTX 6000 Ada,double,uniform,unweighted,1000,1,1.89,true
+cuVS,RTX 6000 Ada,double,uniform,unweighted,1000,4,2.05,true
+cuVS,RTX 6000 Ada,double,uniform,unweighted,1000,16,1.14,true
+cuVS,RTX 6000 Ada,double,uniform,unweighted,1000,64,1.02,true
+cuVS,RTX 6000 Ada,double,uniform,unweighted,1000,128,1.03,true
+cuVS,RTX 6000 Ada,double,uniform,unweighted,1000,256,1.02,true
+cuVS,RTX 6000 Ada,double,uniform,unweighted,1000,1024,1.01,true
+cuVS,RTX 6000 Ada,double,uniform,unweighted,1000,3072,,
+cuVS,RTX 6000 Ada,double,uniform,unweighted,10000,1,2.85,true
+cuVS,RTX 6000 Ada,double,uniform,unweighted,10000,4,2.32,true
+cuVS,RTX 6000 Ada,double,uniform,unweighted,10000,16,1.18,true
+cuVS,RTX 6000 Ada,double,uniform,unweighted,10000,64,1.01,true
+cuVS,RTX 6000 Ada,double,uniform,unweighted,10000,128,1.00,true
+cuVS,RTX 6000 Ada,double,uniform,unweighted,10000,256,1.00,false
+cuVS,RTX 6000 Ada,double,uniform,unweighted,10000,1024,1.01,false
+cuVS,RTX 6000 Ada,double,uniform,unweighted,10000,3072,,
+cuVS,RTX 6000 Ada,double,uniform,weighted,10,1,0.98,false
+cuVS,RTX 6000 Ada,double,uniform,weighted,10,4,1.00,false
+cuVS,RTX 6000 Ada,double,uniform,weighted,10,16,1.01,false
+cuVS,RTX 6000 Ada,double,uniform,weighted,10,64,1.00,false
+cuVS,RTX 6000 Ada,double,uniform,weighted,10,128,0.99,false
+cuVS,RTX 6000 Ada,double,uniform,weighted,10,256,0.99,true
+cuVS,RTX 6000 Ada,double,uniform,weighted,10,1024,1.01,true
+cuVS,RTX 6000 Ada,double,uniform,weighted,10,3072,,
+cuVS,RTX 6000 Ada,double,uniform,weighted,100,1,0.92,false
+cuVS,RTX 6000 Ada,double,uniform,weighted,100,4,2.10,false
+cuVS,RTX 6000 Ada,double,uniform,weighted,100,16,1.05,false
+cuVS,RTX 6000 Ada,double,uniform,weighted,100,64,1.02,true
+cuVS,RTX 6000 Ada,double,uniform,weighted,100,128,1.03,true
+cuVS,RTX 6000 Ada,double,uniform,weighted,100,256,1.01,true
+cuVS,RTX 6000 Ada,double,uniform,weighted,100,1024,1.01,true
+cuVS,RTX 6000 Ada,double,uniform,weighted,100,3072,,
+cuVS,RTX 6000 Ada,double,uniform,weighted,1000,1,1.76,true
+cuVS,RTX 6000 Ada,double,uniform,weighted,1000,4,1.99,true
+cuVS,RTX 6000 Ada,double,uniform,weighted,1000,16,1.17,true
+cuVS,RTX 6000 Ada,double,uniform,weighted,1000,64,1.01,true
+cuVS,RTX 6000 Ada,double,uniform,weighted,1000,128,1.03,true
+cuVS,RTX 6000 Ada,double,uniform,weighted,1000,256,1.01,true
+cuVS,RTX 6000 Ada,double,uniform,weighted,1000,1024,1.01,true
+cuVS,RTX 6000 Ada,double,uniform,weighted,1000,3072,,
+cuVS,RTX 6000 Ada,double,uniform,weighted,10000,1,2.14,true
+cuVS,RTX 6000 Ada,double,uniform,weighted,10000,4,2.26,true
+cuVS,RTX 6000 Ada,double,uniform,weighted,10000,16,1.19,true
+cuVS,RTX 6000 Ada,double,uniform,weighted,10000,64,1.01,true
+cuVS,RTX 6000 Ada,double,uniform,weighted,10000,128,1.00,true
+cuVS,RTX 6000 Ada,double,uniform,weighted,10000,256,1.00,false
+cuVS,RTX 6000 Ada,double,uniform,weighted,10000,1024,1.00,false
+cuVS,RTX 6000 Ada,double,uniform,weighted,10000,3072,,
+cuVS,RTX 6000 Ada,double,zipf,unweighted,10,1,1.00,false
+cuVS,RTX 6000 Ada,double,zipf,unweighted,10,4,1.01,false
+cuVS,RTX 6000 Ada,double,zipf,unweighted,10,16,1.00,false
+cuVS,RTX 6000 Ada,double,zipf,unweighted,10,64,1.00,false
+cuVS,RTX 6000 Ada,double,zipf,unweighted,10,128,0.99,false
+cuVS,RTX 6000 Ada,double,zipf,unweighted,10,256,0.99,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,10,1024,1.01,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,10,3072,,
+cuVS,RTX 6000 Ada,double,zipf,unweighted,100,1,0.97,false
+cuVS,RTX 6000 Ada,double,zipf,unweighted,100,4,1.98,false
+cuVS,RTX 6000 Ada,double,zipf,unweighted,100,16,1.05,false
+cuVS,RTX 6000 Ada,double,zipf,unweighted,100,64,1.10,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,100,128,1.19,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,100,256,1.04,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,100,1024,1.01,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,100,3072,,
+cuVS,RTX 6000 Ada,double,zipf,unweighted,1000,1,0.28,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,1000,4,0.22,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,1000,16,0.14,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,1000,64,1.08,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,1000,128,1.14,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,1000,256,1.03,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,1000,1024,1.01,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,1000,3072,,
+cuVS,RTX 6000 Ada,double,zipf,unweighted,10000,1,0.40,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,10000,4,0.29,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,10000,16,0.19,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,10000,64,1.05,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,10000,128,1.05,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,10000,256,1.03,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,10000,1024,1.01,true
+cuVS,RTX 6000 Ada,double,zipf,unweighted,10000,3072,,
+cuVS,RTX 6000 Ada,double,zipf,weighted,10,1,0.98,false
+cuVS,RTX 6000 Ada,double,zipf,weighted,10,4,1.02,false
+cuVS,RTX 6000 Ada,double,zipf,weighted,10,16,1.01,false
+cuVS,RTX 6000 Ada,double,zipf,weighted,10,64,1.00,false
+cuVS,RTX 6000 Ada,double,zipf,weighted,10,128,0.99,false
+cuVS,RTX 6000 Ada,double,zipf,weighted,10,256,0.99,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,10,1024,1.02,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,10,3072,,
+cuVS,RTX 6000 Ada,double,zipf,weighted,100,1,0.92,false
+cuVS,RTX 6000 Ada,double,zipf,weighted,100,4,1.92,false
+cuVS,RTX 6000 Ada,double,zipf,weighted,100,16,1.07,false
+cuVS,RTX 6000 Ada,double,zipf,weighted,100,64,1.10,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,100,128,1.18,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,100,256,1.03,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,100,1024,1.01,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,100,3072,,
+cuVS,RTX 6000 Ada,double,zipf,weighted,1000,1,0.34,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,1000,4,0.24,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,1000,16,0.16,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,1000,64,1.07,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,1000,128,1.13,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,1000,256,1.03,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,1000,1024,1.01,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,1000,3072,,
+cuVS,RTX 6000 Ada,double,zipf,weighted,10000,1,0.51,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,10000,4,0.33,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,10000,16,0.22,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,10000,64,1.04,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,10000,128,1.04,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,10000,256,1.03,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,10000,1024,1.01,true
+cuVS,RTX 6000 Ada,double,zipf,weighted,10000,3072,,
+cuVS,GB10,float,uniform,unweighted,10,1,1.00,false
+cuVS,GB10,float,uniform,unweighted,10,4,0.99,false
+cuVS,GB10,float,uniform,unweighted,10,16,1.01,false
+cuVS,GB10,float,uniform,unweighted,10,64,1.04,false
+cuVS,GB10,float,uniform,unweighted,10,128,1.00,false
+cuVS,GB10,float,uniform,unweighted,10,256,1.02,true
+cuVS,GB10,float,uniform,unweighted,10,1024,1.03,true
+cuVS,GB10,float,uniform,unweighted,10,3072,1.05,true
+cuVS,GB10,float,uniform,unweighted,100,1,1.01,false
+cuVS,GB10,float,uniform,unweighted,100,4,1.02,false
+cuVS,GB10,float,uniform,unweighted,100,16,1.00,false
+cuVS,GB10,float,uniform,unweighted,100,64,1.03,true
+cuVS,GB10,float,uniform,unweighted,100,128,1.02,true
+cuVS,GB10,float,uniform,unweighted,100,256,1.04,true
+cuVS,GB10,float,uniform,unweighted,100,1024,1.02,true
+cuVS,GB10,float,uniform,unweighted,100,3072,1.01,true
+cuVS,GB10,float,uniform,unweighted,1000,1,0.25,true
+cuVS,GB10,float,uniform,unweighted,1000,4,1.07,true
+cuVS,GB10,float,uniform,unweighted,1000,16,1.13,true
+cuVS,GB10,float,uniform,unweighted,1000,64,1.25,true
+cuVS,GB10,float,uniform,unweighted,1000,128,1.01,true
+cuVS,GB10,float,uniform,unweighted,1000,256,0.99,true
+cuVS,GB10,float,uniform,unweighted,1000,1024,0.97,false
+cuVS,GB10,float,uniform,unweighted,1000,3072,1.00,false
+cuVS,GB10,float,uniform,unweighted,10000,1,1.17,true
+cuVS,GB10,float,uniform,unweighted,10000,4,1.17,true
+cuVS,GB10,float,uniform,unweighted,10000,16,1.41,true
+cuVS,GB10,float,uniform,unweighted,10000,64,1.29,true
+cuVS,GB10,float,uniform,unweighted,10000,128,0.99,false
+cuVS,GB10,float,uniform,unweighted,10000,256,1.04,false
+cuVS,GB10,float,uniform,unweighted,10000,1024,1.01,false
+cuVS,GB10,float,uniform,unweighted,10000,3072,1.00,false
+cuVS,GB10,float,uniform,weighted,10,1,0.97,false
+cuVS,GB10,float,uniform,weighted,10,4,0.99,false
+cuVS,GB10,float,uniform,weighted,10,16,1.00,false
+cuVS,GB10,float,uniform,weighted,10,64,1.02,false
+cuVS,GB10,float,uniform,weighted,10,128,1.03,false
+cuVS,GB10,float,uniform,weighted,10,256,0.98,true
+cuVS,GB10,float,uniform,weighted,10,1024,1.06,true
+cuVS,GB10,float,uniform,weighted,10,3072,1.06,true
+cuVS,GB10,float,uniform,weighted,100,1,0.96,false
+cuVS,GB10,float,uniform,weighted,100,4,0.97,false
+cuVS,GB10,float,uniform,weighted,100,16,0.93,false
+cuVS,GB10,float,uniform,weighted,100,64,1.02,true
+cuVS,GB10,float,uniform,weighted,100,128,1.01,true
+cuVS,GB10,float,uniform,weighted,100,256,1.07,true
+cuVS,GB10,float,uniform,weighted,100,1024,0.97,true
+cuVS,GB10,float,uniform,weighted,100,3072,1.00,true
+cuVS,GB10,float,uniform,weighted,1000,1,0.36,true
+cuVS,GB10,float,uniform,weighted,1000,4,1.08,true
+cuVS,GB10,float,uniform,weighted,1000,16,1.09,true
+cuVS,GB10,float,uniform,weighted,1000,64,1.31,true
+cuVS,GB10,float,uniform,weighted,1000,128,0.99,true
+cuVS,GB10,float,uniform,weighted,1000,256,1.00,true
+cuVS,GB10,float,uniform,weighted,1000,1024,1.00,false
+cuVS,GB10,float,uniform,weighted,1000,3072,1.00,false
+cuVS,GB10,float,uniform,weighted,10000,1,1.13,true
+cuVS,GB10,float,uniform,weighted,10000,4,1.16,true
+cuVS,GB10,float,uniform,weighted,10000,16,1.44,true
+cuVS,GB10,float,uniform,weighted,10000,64,1.34,true
+cuVS,GB10,float,uniform,weighted,10000,128,1.00,false
+cuVS,GB10,float,uniform,weighted,10000,256,1.01,false
+cuVS,GB10,float,uniform,weighted,10000,1024,1.00,false
+cuVS,GB10,float,uniform,weighted,10000,3072,1.00,false
+cuVS,GB10,float,zipf,unweighted,10,1,1.02,false
+cuVS,GB10,float,zipf,unweighted,10,4,0.99,false
+cuVS,GB10,float,zipf,unweighted,10,16,0.99,false
+cuVS,GB10,float,zipf,unweighted,10,64,1.03,false
+cuVS,GB10,float,zipf,unweighted,10,128,1.00,false
+cuVS,GB10,float,zipf,unweighted,10,256,1.05,true
+cuVS,GB10,float,zipf,unweighted,10,1024,1.02,true
+cuVS,GB10,float,zipf,unweighted,10,3072,1.05,true
+cuVS,GB10,float,zipf,unweighted,100,1,1.02,false
+cuVS,GB10,float,zipf,unweighted,100,4,1.02,false
+cuVS,GB10,float,zipf,unweighted,100,16,1.00,false
+cuVS,GB10,float,zipf,unweighted,100,64,1.06,true
+cuVS,GB10,float,zipf,unweighted,100,128,1.04,true
+cuVS,GB10,float,zipf,unweighted,100,256,1.10,true
+cuVS,GB10,float,zipf,unweighted,100,1024,1.01,true
+cuVS,GB10,float,zipf,unweighted,100,3072,1.01,true
+cuVS,GB10,float,zipf,unweighted,1000,1,1.11,true
+cuVS,GB10,float,zipf,unweighted,1000,4,0.80,true
+cuVS,GB10,float,zipf,unweighted,1000,16,0.78,true
+cuVS,GB10,float,zipf,unweighted,1000,64,1.03,true
+cuVS,GB10,float,zipf,unweighted,1000,128,1.02,true
+cuVS,GB10,float,zipf,unweighted,1000,256,1.06,true
+cuVS,GB10,float,zipf,unweighted,1000,1024,1.01,true
+cuVS,GB10,float,zipf,unweighted,1000,3072,1.01,true
+cuVS,GB10,float,zipf,unweighted,10000,1,1.03,true
+cuVS,GB10,float,zipf,unweighted,10000,4,0.98,true
+cuVS,GB10,float,zipf,unweighted,10000,16,1.09,true
+cuVS,GB10,float,zipf,unweighted,10000,64,1.13,true
+cuVS,GB10,float,zipf,unweighted,10000,128,1.04,true
+cuVS,GB10,float,zipf,unweighted,10000,256,1.03,true
+cuVS,GB10,float,zipf,unweighted,10000,1024,1.01,true
+cuVS,GB10,float,zipf,unweighted,10000,3072,1.01,true
+cuVS,GB10,float,zipf,weighted,10,1,0.98,false
+cuVS,GB10,float,zipf,weighted,10,4,0.99,false
+cuVS,GB10,float,zipf,weighted,10,16,1.00,false
+cuVS,GB10,float,zipf,weighted,10,64,1.03,false
+cuVS,GB10,float,zipf,weighted,10,128,1.01,false
+cuVS,GB10,float,zipf,weighted,10,256,1.02,true
+cuVS,GB10,float,zipf,weighted,10,1024,1.06,true
+cuVS,GB10,float,zipf,weighted,10,3072,1.07,true
+cuVS,GB10,float,zipf,weighted,100,1,0.98,false
+cuVS,GB10,float,zipf,weighted,100,4,0.97,false
+cuVS,GB10,float,zipf,weighted,100,16,0.94,false
+cuVS,GB10,float,zipf,weighted,100,64,1.03,true
+cuVS,GB10,float,zipf,weighted,100,128,1.02,true
+cuVS,GB10,float,zipf,weighted,100,256,1.07,true
+cuVS,GB10,float,zipf,weighted,100,1024,1.01,true
+cuVS,GB10,float,zipf,weighted,100,3072,1.00,true
+cuVS,GB10,float,zipf,weighted,1000,1,1.11,true
+cuVS,GB10,float,zipf,weighted,1000,4,0.78,true
+cuVS,GB10,float,zipf,weighted,1000,16,0.79,true
+cuVS,GB10,float,zipf,weighted,1000,64,1.09,true
+cuVS,GB10,float,zipf,weighted,1000,128,1.01,true
+cuVS,GB10,float,zipf,weighted,1000,256,1.05,true
+cuVS,GB10,float,zipf,weighted,1000,1024,1.00,true
+cuVS,GB10,float,zipf,weighted,1000,3072,1.00,true
+cuVS,GB10,float,zipf,weighted,10000,1,1.03,true
+cuVS,GB10,float,zipf,weighted,10000,4,0.95,true
+cuVS,GB10,float,zipf,weighted,10000,16,1.10,true
+cuVS,GB10,float,zipf,weighted,10000,64,1.19,true
+cuVS,GB10,float,zipf,weighted,10000,128,1.02,true
+cuVS,GB10,float,zipf,weighted,10000,256,1.03,true
+cuVS,GB10,float,zipf,weighted,10000,1024,1.00,true
+cuVS,GB10,float,zipf,weighted,10000,3072,1.01,true
+cuVS,GB10,double,uniform,unweighted,10,1,1.02,false
+cuVS,GB10,double,uniform,unweighted,10,4,0.97,false
+cuVS,GB10,double,uniform,unweighted,10,16,1.03,false
+cuVS,GB10,double,uniform,unweighted,10,64,1.01,false
+cuVS,GB10,double,uniform,unweighted,10,128,1.04,false
+cuVS,GB10,double,uniform,unweighted,10,256,0.98,true
+cuVS,GB10,double,uniform,unweighted,10,1024,1.02,true
+cuVS,GB10,double,uniform,unweighted,10,3072,,
+cuVS,GB10,double,uniform,unweighted,100,1,1.03,false
+cuVS,GB10,double,uniform,unweighted,100,4,1.95,false
+cuVS,GB10,double,uniform,unweighted,100,16,0.94,false
+cuVS,GB10,double,uniform,unweighted,100,64,1.03,true
+cuVS,GB10,double,uniform,unweighted,100,128,1.03,true
+cuVS,GB10,double,uniform,unweighted,100,256,1.00,true
+cuVS,GB10,double,uniform,unweighted,100,1024,1.00,true
+cuVS,GB10,double,uniform,unweighted,100,3072,,
+cuVS,GB10,double,uniform,unweighted,1000,1,1.57,true
+cuVS,GB10,double,uniform,unweighted,1000,4,2.57,true
+cuVS,GB10,double,uniform,unweighted,1000,16,1.50,true
+cuVS,GB10,double,uniform,unweighted,1000,64,1.01,true
+cuVS,GB10,double,uniform,unweighted,1000,128,1.02,true
+cuVS,GB10,double,uniform,unweighted,1000,256,1.00,true
+cuVS,GB10,double,uniform,unweighted,1000,1024,1.00,false
+cuVS,GB10,double,uniform,unweighted,1000,3072,,
+cuVS,GB10,double,uniform,unweighted,10000,1,2.71,true
+cuVS,GB10,double,uniform,unweighted,10000,4,2.77,true
+cuVS,GB10,double,uniform,unweighted,10000,16,1.50,true
+cuVS,GB10,double,uniform,unweighted,10000,64,1.00,false
+cuVS,GB10,double,uniform,unweighted,10000,128,1.01,false
+cuVS,GB10,double,uniform,unweighted,10000,256,1.01,false
+cuVS,GB10,double,uniform,unweighted,10000,1024,1.00,false
+cuVS,GB10,double,uniform,unweighted,10000,3072,,
+cuVS,GB10,double,uniform,weighted,10,1,1.03,false
+cuVS,GB10,double,uniform,weighted,10,4,1.00,false
+cuVS,GB10,double,uniform,weighted,10,16,1.05,false
+cuVS,GB10,double,uniform,weighted,10,64,1.04,false
+cuVS,GB10,double,uniform,weighted,10,128,1.01,false
+cuVS,GB10,double,uniform,weighted,10,256,0.94,true
+cuVS,GB10,double,uniform,weighted,10,1024,1.01,true
+cuVS,GB10,double,uniform,weighted,10,3072,,
+cuVS,GB10,double,uniform,weighted,100,1,1.01,false
+cuVS,GB10,double,uniform,weighted,100,4,2.07,false
+cuVS,GB10,double,uniform,weighted,100,16,1.06,false
+cuVS,GB10,double,uniform,weighted,100,64,1.01,true
+cuVS,GB10,double,uniform,weighted,100,128,1.04,true
+cuVS,GB10,double,uniform,weighted,100,256,1.00,true
+cuVS,GB10,double,uniform,weighted,100,1024,1.01,true
+cuVS,GB10,double,uniform,weighted,100,3072,,
+cuVS,GB10,double,uniform,weighted,1000,1,2.03,true
+cuVS,GB10,double,uniform,weighted,1000,4,2.83,true
+cuVS,GB10,double,uniform,weighted,1000,16,1.61,true
+cuVS,GB10,double,uniform,weighted,1000,64,0.95,true
+cuVS,GB10,double,uniform,weighted,1000,128,1.01,true
+cuVS,GB10,double,uniform,weighted,1000,256,1.00,true
+cuVS,GB10,double,uniform,weighted,1000,1024,0.99,false
+cuVS,GB10,double,uniform,weighted,1000,3072,,
+cuVS,GB10,double,uniform,weighted,10000,1,2.83,true
+cuVS,GB10,double,uniform,weighted,10000,4,2.91,true
+cuVS,GB10,double,uniform,weighted,10000,16,1.64,true
+cuVS,GB10,double,uniform,weighted,10000,64,0.96,false
+cuVS,GB10,double,uniform,weighted,10000,128,1.02,false
+cuVS,GB10,double,uniform,weighted,10000,256,1.01,false
+cuVS,GB10,double,uniform,weighted,10000,1024,1.00,false
+cuVS,GB10,double,uniform,weighted,10000,3072,,
+cuVS,GB10,double,zipf,unweighted,10,1,1.02,false
+cuVS,GB10,double,zipf,unweighted,10,4,1.00,false
+cuVS,GB10,double,zipf,unweighted,10,16,1.06,false
+cuVS,GB10,double,zipf,unweighted,10,64,1.01,false
+cuVS,GB10,double,zipf,unweighted,10,128,1.00,false
+cuVS,GB10,double,zipf,unweighted,10,256,1.00,true
+cuVS,GB10,double,zipf,unweighted,10,1024,1.01,true
+cuVS,GB10,double,zipf,unweighted,10,3072,,
+cuVS,GB10,double,zipf,unweighted,100,1,1.03,false
+cuVS,GB10,double,zipf,unweighted,100,4,1.89,false
+cuVS,GB10,double,zipf,unweighted,100,16,0.93,false
+cuVS,GB10,double,zipf,unweighted,100,64,1.02,true
+cuVS,GB10,double,zipf,unweighted,100,128,1.10,true
+cuVS,GB10,double,zipf,unweighted,100,256,1.00,true
+cuVS,GB10,double,zipf,unweighted,100,1024,1.01,true
+cuVS,GB10,double,zipf,unweighted,100,3072,,
+cuVS,GB10,double,zipf,unweighted,1000,1,0.98,true
+cuVS,GB10,double,zipf,unweighted,1000,4,1.12,true
+cuVS,GB10,double,zipf,unweighted,1000,16,0.84,true
+cuVS,GB10,double,zipf,unweighted,1000,64,1.01,true
+cuVS,GB10,double,zipf,unweighted,1000,128,1.02,true
+cuVS,GB10,double,zipf,unweighted,1000,256,0.99,true
+cuVS,GB10,double,zipf,unweighted,1000,1024,1.01,true
+cuVS,GB10,double,zipf,unweighted,1000,3072,,
+cuVS,GB10,double,zipf,unweighted,10000,1,1.25,true
+cuVS,GB10,double,zipf,unweighted,10000,4,1.43,true
+cuVS,GB10,double,zipf,unweighted,10000,16,1.03,true
+cuVS,GB10,double,zipf,unweighted,10000,64,1.02,true
+cuVS,GB10,double,zipf,unweighted,10000,128,1.03,true
+cuVS,GB10,double,zipf,unweighted,10000,256,1.00,true
+cuVS,GB10,double,zipf,unweighted,10000,1024,1.01,true
+cuVS,GB10,double,zipf,unweighted,10000,3072,,
+cuVS,GB10,double,zipf,weighted,10,1,1.02,false
+cuVS,GB10,double,zipf,weighted,10,4,1.00,false
+cuVS,GB10,double,zipf,weighted,10,16,1.05,false
+cuVS,GB10,double,zipf,weighted,10,64,1.07,false
+cuVS,GB10,double,zipf,weighted,10,128,1.01,false
+cuVS,GB10,double,zipf,weighted,10,256,0.98,true
+cuVS,GB10,double,zipf,weighted,10,1024,1.03,true
+cuVS,GB10,double,zipf,weighted,10,3072,,
+cuVS,GB10,double,zipf,weighted,100,1,1.02,false
+cuVS,GB10,double,zipf,weighted,100,4,2.00,false
+cuVS,GB10,double,zipf,weighted,100,16,1.10,false
+cuVS,GB10,double,zipf,weighted,100,64,1.00,true
+cuVS,GB10,double,zipf,weighted,100,128,1.10,true
+cuVS,GB10,double,zipf,weighted,100,256,1.04,true
+cuVS,GB10,double,zipf,weighted,100,1024,1.00,true
+cuVS,GB10,double,zipf,weighted,100,3072,,
+cuVS,GB10,double,zipf,weighted,1000,1,1.25,true
+cuVS,GB10,double,zipf,weighted,1000,4,1.36,true
+cuVS,GB10,double,zipf,weighted,1000,16,0.97,true
+cuVS,GB10,double,zipf,weighted,1000,64,1.01,true
+cuVS,GB10,double,zipf,weighted,1000,128,1.05,true
+cuVS,GB10,double,zipf,weighted,1000,256,1.00,true
+cuVS,GB10,double,zipf,weighted,1000,1024,1.01,true
+cuVS,GB10,double,zipf,weighted,1000,3072,,
+cuVS,GB10,double,zipf,weighted,10000,1,1.60,true
+cuVS,GB10,double,zipf,weighted,10000,4,1.72,true
+cuVS,GB10,double,zipf,weighted,10000,16,1.18,true
+cuVS,GB10,double,zipf,weighted,10000,64,1.02,true
+cuVS,GB10,double,zipf,weighted,10000,128,1.03,true
+cuVS,GB10,double,zipf,weighted,10000,256,0.99,true
+cuVS,GB10,double,zipf,weighted,10000,1024,1.00,true
+cuVS,GB10,double,zipf,weighted,10000,3072,,

@@ -5,6 +5,24 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Second full sweep, December 3
+
+**711 of 777 cases met the 10% upstream limit.** This paired GB300 sweep took 20 cold-cache samples per reduction and five complete fits per training shape. The revised kernels use fixed dense-row partitions for small key counts, compact exact FP32 bins, packed FP64 coarse-key sorting, and scratch-free reductions for short, wide training inputs. All changes are in RAFT. [Case medians](results/gb300-2026-12-03/round2-medians.csv) · [30,330 raw samples](results/gb300-2026-12-03/round2-timings.csv.gz)
+
+| Grid | Above 1.10× upstream | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML](results/gb300-2026-12-03/round2-cuml.png) | 23 / 512 | 0.799× | 2.011× | [RTX 6000 Ada, GB10, GB300](results/gb300-2026-12-03/round2-cuml-history.png) |
+| [cuVS](results/gb300-2026-12-03/round2-cuvs.png) | 36 / 240 | 0.899× | 11.573× | [RTX 6000 Ada, GB10, GB300](results/gb300-2026-12-03/round2-cuvs-history.png) |
+| Balanced k-means | 7 / 25 | 1.019× | 1.389× | [B100, H100, GB300](results/gb300-2026-12-03/round2-training.png) |
+
+The worst cuVS case was weighted FP64 with uniform keys at 10,000 keys and four columns. It took 268.5 µs on the candidate and 23.2 µs upstream. The worst cuML case was weighted FP64 with Zipf keys at 32 keys and 16 columns, at 232.8 µs versus 115.8 µs. In training, the 1,000-cluster, 768-feature fit took 279.4 ms versus 201.2 ms. A subsequent shared row-list kernel brought that fit to 205.8 ms versus 197.3 ms in a targeted paired run. The table reports the earlier full-grid checkpoint.
+
+All 752 reductions reproduced their GB300 output hashes. An independent RTX 1000 Ada build reproduced the same bits for all 720 full-size inputs within its 4.5 GiB matrix budget. The remaining 32 inputs exceeded that budget. All 25 GB300 training configurations produced bit-identical centroid arrays across three fits, and all 54 native CUDA tests at this checkpoint passed. [Per-input numerical results](results/gb300-2026-12-03/round2-reproducibility.csv)
+
+The historical reduction figures published ratios rounded to two decimals. Their PR and base revisions were `8b610d95` and `510ff40d`. The GB300 gate uses the directly measured upstream `b74966fb`. The training panels show speedup (upstream time divided by candidate time), following the review. [Published reduction comparison](https://github.com/NVIDIA/raft/pull/3208#issuecomment-6833069943) · [Transcribed historical cells](results/gb300-2026-12-03/historical-reduction-cells.csv) · [Training review](https://github.com/NVIDIA/raft/pull/3208#pullrequestreview-6097244639)
+
+To reconstruct the exact measured header, apply the decompressed patch to `248fd2da0935c459b17649c67a985bc2e6776df5`. The resulting file's SHA-256 is `0e7546f227272a1b3aa757c56ef6127fcc277d88c554f551b0f836e347bacbb1`. [Measured kernel patch](results/gb300-2026-12-03/round2-kernel.patch.gz)
+
 ## Four-column FP32 bins and FP64 coarse buckets, December 3
 
 The first combined implementation exceeded the 10% time budget in **343 of 777 cases**. The previous fork exceeded the budget in 332 cases in a separate sweep. Both comparisons use the same GB300 and upstream commit `b74966fb`. The combined run paired the baseline with the new kernels, alternating build order across 777 shuffled shapes and collecting 30,330 unprofiled samples. All 752 reductions matched their warm-up output hashes on the last timed repetition, and all 52 CUDA tests at this checkpoint passed. [FP32 implementation](https://github.com/bdice/raft/commit/d660e611) · [FP64 implementation](https://github.com/bdice/raft/commit/156346fb) · [All case medians](results/gb300-2026-12-03/initial-medians.csv)
