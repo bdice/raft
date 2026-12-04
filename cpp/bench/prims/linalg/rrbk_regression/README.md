@@ -38,7 +38,8 @@ python run.py run ./build timings.csv --variants base pr candidate
 ./build/reduction-candidate verify
 python run.py compare timings.csv --candidate candidate --gate > gate.json
 python plot_training.py training.png --timings timings.csv --gpu 'Colossus GB300' \
-    --candidate candidate --include-reviewed --reference-gpu B100 --agreement training-agreement.png
+    --candidate candidate --include-reviewed --reference-gpu B100 --all-review-gpus --time-ratio \
+    --agreement training-agreement.png
 python plot_reduction.py timings.csv cuml.png --grid cuml --candidate candidate --gpu GB300
 python plot_reduction.py timings.csv cuvs.png --grid cuvs --candidate candidate --gpu GB300
 ```

@@ -63,7 +63,9 @@ def from_timings(path, candidate="pr"):
     ]
 
 
-def render(panels, title, footer, output):
+def render(panels, title, footer, output, time_ratio=False):
+    if time_ratio:
+        panels = {name: 1 / np.asarray(values, dtype=float) for name, values in panels.items()}
     fig, axes = plt.subplots(
         1, len(panels), figsize=(5.3 * len(panels) + 1.2, 5.5), squeeze=False
     )
@@ -74,11 +76,12 @@ def render(panels, title, footer, output):
     fig.text(
         0.5,
         0.87,
-        "Baseline fit time ÷ compared fit time",
+        "Compared fit time ÷ baseline fit time   ·   bold cells exceed 1.10×"
+        if time_ratio else "Baseline fit time ÷ compared fit time",
         ha="center",
         fontsize=11,
     )
-    colormap = plt.get_cmap("RdBu").copy()
+    colormap = plt.get_cmap("RdBu_r" if time_ratio else "RdBu").copy()
     colormap.set_bad("#e5e7eb")
     limit = max(
         1,
@@ -137,6 +140,7 @@ def render(panels, title, footer, output):
                 va="center",
                 color=color,
                 fontsize=10,
+                fontweight="bold" if time_ratio and value > 1.10 else "normal",
             )
     color_axis = fig.add_axes([0.905, 0.22, 0.013, 0.55])
     ticks = [-1, -0.5, 0, 0.5, 1] if limit == 1 else [-limit, -1, 0, 1, limit]
@@ -228,13 +232,19 @@ def main():
         help="show both historical GPUs from the review beside the measured results",
     )
     parser.add_argument("--agreement", type=Path)
+    parser.add_argument(
+        "--time-ratio", action="store_true",
+        help="plot time divided by baseline, using the 1.10× reduction heatmap threshold",
+    )
     args = parser.parse_args()
     if args.timings is None:
         render(
             REFERENCE,
             "Balanced k-means training · PR review reference",
-            "Source: ratios transcribed from review 6097244639 on NVIDIA/raft #3208. No Colossus timings.",
+            "Review 6097244639 on NVIDIA/raft #3208. Values use the reciprocals of the published speedups."
+            if args.time_ratio else "Review 6097244639 on NVIDIA/raft #3208. Values use the published speedups.",
             args.output,
+            args.time_ratio,
         )
     else:
         measured = from_timings(args.timings, args.candidate)
@@ -255,8 +265,10 @@ def main():
         render(
             panels,
             "Balanced k-means training · Colossus and review",
-            "Colossus: ratio of median fit times. Review: published rounded ratios. Cells without both builds are blank.",
+            "GB300 values use median fit times. Review values are reciprocals of published rounded speedups."
+            if args.time_ratio else "Colossus values use median fit times. Review values use the published rounded speedups.",
             args.output,
+            args.time_ratio,
         )
         if args.agreement:
             render_agreement(
