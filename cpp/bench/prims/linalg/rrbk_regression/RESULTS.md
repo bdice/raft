@@ -5,6 +5,10 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Cross-device balanced training
+
+The second sweep's RAFT reductions produced identical bits on the GB300 and RTX 1000 Ada for all 720 full-size reduction inputs tested on both devices. The end-to-end cuVS training outputs behaved differently. All 25 fits repeated bit for bit on the GB300, and all ten fits tested on Ada repeated there. **Each of those ten centroid arrays differed between devices.** The ten use one million rows, 32 or 128 features, and all five cluster counts. The other 15 training inputs exceeded the Ada verification budget. [Per-fit centroid fingerprints](results/gb300-2026-12-03/round2-centroids.csv)
+
 ## Clustered partial sums and short training reductions
 
 The GB300 small-key experiment met the 10% limit for **501 of 512 cuML cases**. Its geometric mean time was 0.740× upstream. All 512 full-size reductions repeated and matched an independent RTX 1000 Ada build bit for bit. This sweep used the eight-block cluster fold whenever its uncompressed temporary exceeded 1 MiB. All 11 misses used a 16 KiB table per block: FP32 at 64 keys × 64 columns and FP64 at 32 × 64 or 64 × 32. The worst was weighted uniform FP64 at 64 × 32, at 480.4 µs versus 238.4 µs upstream. [GB300 heatmap](results/gb300-2026-12-03/small-key-cuml.png) · [Published RTX 6000 Ada and GB10 comparison](results/gb300-2026-12-03/small-key-cuml-history.png) · [Cross-device fingerprints](results/gb300-2026-12-03/small-key-fingerprints.csv)

@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
@@ -54,9 +55,11 @@ __global__ void compare_centroids(const float* current,
 
 int main(int argc, char** argv)
 {
-  const bool verify = argc == 8 && std::string(argv[7]) == "--verify";
+  const bool save = argc == 10 && std::string(argv[8]) == "--write-centroids";
+  const bool verify = (argc == 8 || save) && std::string(argv[7]) == "--verify";
   if (argc != 7 && !verify) {
-    std::cerr << "usage: benchmark ROWS FEATURES CLUSTERS ITERS SEED REPETITIONS [--verify]\n";
+    std::cerr << "usage: benchmark ROWS FEATURES CLUSTERS ITERS SEED REPETITIONS "
+                 "[--verify [--write-centroids FILE]]\n";
     return 2;
   }
   try {
@@ -124,14 +127,21 @@ int main(int argc, char** argv)
       const auto* bytes = reinterpret_cast<const unsigned char*>(centroids.data_handle());
       const size_t size = static_cast<size_t>(count) * sizeof(float);
       std::vector<unsigned char> chunk(std::min<size_t>(size, 1u << 20));
+      std::ofstream output;
+      if (save) {
+        output.exceptions(std::ios::badbit | std::ios::failbit);
+        output.open(argv[9], std::ios::binary);
+      }
       uint64_t hash = 14695981039346656037ull;
       for (size_t offset = 0; offset < size; offset += chunk.size()) {
         const auto length = std::min(chunk.size(), size - offset);
         RAFT_CUDA_TRY(cudaMemcpy(chunk.data(), bytes + offset, length, cudaMemcpyDeviceToHost));
+        if (save) { output.write(reinterpret_cast<const char*>(chunk.data()), length); }
         for (size_t i = 0; i < length; ++i) {
           hash = (hash ^ chunk[i]) * 1099511628211ull;
         }
       }
+      if (save) { output.close(); }
       std::cout << "centroid_fnv1a64," << std::hex << std::setfill('0') << std::setw(16) << hash
                 << '\n';
     }
