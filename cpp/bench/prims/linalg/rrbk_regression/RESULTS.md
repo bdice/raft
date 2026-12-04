@@ -5,6 +5,21 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Tenth full sweep
+
+**752/777 cases met the 10% upstream limit.** This build adds a RAFT workspace-size query and an overload for reusable device storage. All three grids used the existing allocator-backed call. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round10-medians.csv) · [All timings](results/gb300-2026-12-03/round10-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round10-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round10-cuml.png) | 512/512 | 0.715× | 1.051× | [Ada and GB10](results/gb300-2026-12-03/round10-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round10-cuvs.png) | 215/240 | 0.745× | 5.731× | [Ada and GB10](results/gb300-2026-12-03/round10-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round10-training.png) | 25/25 | 0.902× | 1.045× | [B100 and H100](results/gb300-2026-12-03/round10-training.png) |
+
+The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 150.3 µs versus 26.2 µs upstream.
+
+<!-- round10-direct-checks -->
+The tenth build produced the same fingerprints on the GB300 and Ada for all 752 reductions. The Ada materialized 720 inputs and generated the remaining 32 full-size inputs on demand. The native unit build passed 72 tests. All 752 native reductions matched their sweep fingerprint in five additional byte-for-byte comparisons. The tenth build also reproduced the complete centroid arrays over three fits at all 25 shapes on the GB300. [Numerical checks and exact test source](results/gb300-2026-12-03/round10-direct-checks.zip)
+
 ## Ninth full sweep
 
 **749/777 cases met the 10% upstream limit.** This build uses checked key panels for FP32, shards frequent FP64 keys at 16 columns, and validates the complete key before compact FP32 accumulation and replay. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round9-medians.csv) · [All timings](results/gb300-2026-12-03/round9-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round9-build.zip)
@@ -280,7 +295,7 @@ The worst cuVS case was weighted FP64 with uniform keys at 10,000 keys and four 
 
 All 752 reductions reproduced their GB300 output hashes. An independent RTX 1000 Ada build reproduced the same bits for all 720 full-size inputs within its 4.5 GiB matrix budget. The remaining 32 inputs exceeded that budget. All 25 GB300 training configurations produced bit-identical centroid arrays across three fits, and all 54 native CUDA tests at this checkpoint passed. [Per-input numerical results](results/gb300-2026-12-03/round2-reproducibility.csv)
 
-The historical reduction figures published ratios rounded to two decimals. Their PR and base revisions were `8b610d95` and `510ff40d`. The GB300 gate uses the directly measured upstream `b74966fb`. The training panels show speedup (upstream time divided by candidate time), following the review. [Published reduction comparison](https://github.com/NVIDIA/raft/pull/3208#issuecomment-6833069943) · [Transcribed historical cells](results/gb300-2026-12-03/historical-reduction-cells.csv) · [Training review](https://github.com/NVIDIA/raft/pull/3208#pullrequestreview-6097244639)
+The historical reduction figures published ratios rounded to two decimals. Their PR and base revisions were `8b610d95` and `510ff40d`. The GB300 gate uses the directly measured upstream `b74966fb`. Training heatmaps through the eighth sweep show the published speedup convention (baseline time divided by compared time). From the ninth sweep onward, all three grids show compared time divided by baseline time. The B100 and H100 training panels in these figures use the reciprocals of the rounded review speedups. [Published reduction comparison](https://github.com/NVIDIA/raft/pull/3208#issuecomment-6833069943) · [Transcribed historical cells](results/gb300-2026-12-03/historical-reduction-cells.csv) · [Training review](https://github.com/NVIDIA/raft/pull/3208#pullrequestreview-6097244639)
 
 To reconstruct the exact measured header, apply the decompressed patch to `248fd2da0935c459b17649c67a985bc2e6776df5`. The resulting file's SHA-256 is `0e7546f227272a1b3aa757c56ef6127fcc277d88c554f551b0f836e347bacbb1`. [Measured kernel patch](results/gb300-2026-12-03/round2-kernel.patch.gz)
 
