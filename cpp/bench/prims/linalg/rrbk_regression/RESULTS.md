@@ -19,6 +19,25 @@ The largest slowdown was the weighted uniform FP64 reduction at 1,000 keys and 1
 
 All 21 misses used uniform keys. Nine had one or four columns, eight had 16 columns, and four had 64 columns. The comparison heatmap shows the reviewed PR and the combined fork on the same GB300, each against its paired upstream control. [High-key-count cuVS heatmap](results/gb300-2026-12-03/round13-cuvs-reviewed-focus.png)
 
+<!-- round13-direct-checks -->
+The thirteenth build produced the same fingerprints on the GB300 and Ada for all 752 reductions. The Ada materialized 720 inputs and generated the remaining 32 full-size inputs on demand. The native unit build passed 82 tests. All 752 native reductions matched their sweep fingerprint in five additional byte-for-byte comparisons. The thirteenth build also reproduced the complete centroid arrays over three fits at all 25 shapes on the GB300. [Numerical checks and exact test source](results/gb300-2026-12-03/round13-direct-checks.zip)
+
+At 10,000 uniform keys and 16 FP32 columns, four process-order-balanced rounds measured 26.46, 87.33, 101.66, 100.70 µs unweighted and 27.50, 116.40, 112.80, 97.90 µs weighted. The four values in each sequence are upstream, the isolated 16-column change, both FP32 changes, and the combined FP32 and FP64 build. Each median uses 80 fresh samples. The three fork executables returned identical fingerprints on all eight shapes. [All four rounds and build hashes](results/gb300-2026-12-03/round13-c16-build-order.zip)
+
+### Matched Round 13 narrow profiles
+
+Both GB300 builds used one million rows, seed 3208, uniform labels and weights. Each unprofiled median uses 20 repetitions of the frozen build. GPU spans start at the first recorded kernel or memset and end at the last one.
+
+| Shape | Unprofiled µs upstream / R13 | Systems GPU activity µs upstream / R13 | Systems GPU span µs upstream / R13 | Compute primary kernel µs upstream / R13 |
+| --- | ---: | ---: | ---: | ---: |
+| FP32 10,000 × 4 | 19.072 / 37.840 | 15.008 / 26.016 | 263.137 / 448.995 | 14.112 / 22.432 |
+| FP64 10,000 × 1 | 23.168 / 34.672 | 18.944 / 21.344 | 236.994 / 974.015 | 19.296 / 18.208 |
+| FP64 1,000 × 4 | 25.504 / 45.456 | 37.408 / 34.432 | 239.584 / 1046.150 | 38.048 / 28.992 |
+
+The FP32 path spent 20.480 µs in scatter, 2.592 µs initializing scratch and sampling labels, and 2.944 µs finalizing outputs in Systems. The FP64 C4 and C1 paths spent 4.928 and 2.848 µs in their cooperative finish. For FP64 C4, the recorded Systems scatter and total GPU activity both fell. Its unprofiled end-to-end median rose from 25.504 to 45.456 µs.
+
+The candidate captures match the unprofiled fingerprints for all three shapes. All three also match the independent rounded-product CPU fingerprints. The Systems runs show instrumented submission gaps and waits. Use the unprofiled medians for end-to-end speed comparisons. The attachment records the individual CUDA API and GPU ranges, benchmark event boundaries, and the exact build and capture checksums. [Matched Round 13 narrow profiles](results/gb300-2026-12-03/nsight-round13-narrow.zip)
+
 ## Isolated narrow FP64 sweep
 
 **756/777 cases met the 10% upstream limit.** The FP64 trial uses fixed-point accumulation, a 100-bit rounding interval, and exact replay for unresolved outputs. The GB300 timings include the original RAFT call and its temporary allocations. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round13-fp64-isolate-medians.csv) · [All timings](results/gb300-2026-12-03/round13-fp64-isolate-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round13-fp64-isolate-build.zip)
@@ -41,6 +60,8 @@ In the two full sweeps, uniform weighted FP64 timings changed as follows. The up
 | 10,000 | 4 | 65.25 | 47.78 | 23.17 |
 
 The GB300 and Ada produced identical bytes for all 544,000 output words across 40 shape and input-family combinations. The arrays also matched the independent integer oracle for the specified FP64 product semantics. [Per-case word counts and array hashes](results/gb300-2026-12-03/round13-fp64-native-ada-words.csv)
+
+A fresh order-balanced comparison confirmed the two mixed-power slowdowns at 1,000 keys and four unweighted FP64 columns. The combined repair algorithm took 68.26 versus 57.20 µs with uniform keys (19.3% slower than round twelve) and 274.90 versus 241.74 µs with Zipf keys (13.7% slower). The uniform lattice control improved from 49.58 to 42.88 µs. All four paired blocks agreed on the direction for each case. [40 samples per arm, full output arrays and CPU oracle](results/gb300-2026-12-03/round13-fp64-cooperative100-evidence.zip)
 
 ## Four- and sixteen-column FP32 sweep
 
