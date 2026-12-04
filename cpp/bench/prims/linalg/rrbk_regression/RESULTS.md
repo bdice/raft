@@ -5,6 +5,22 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Bounded weighted and exact unweighted FP32 reductions
+
+At 64 columns and 1,000 or 10,000 keys, all eight GB300 output arrays matched the independent CPU model. The four unweighted arrays were correctly rounded. The four weighted arrays had a maximum absolute error of 0.4992 times FP32 epsilon times the sum of absolute rounded products. In a separate overflow and cancellation audit, the implementation corrected all 153 nonfinite-class errors seen with the earlier floating-point fold. It reproduced the minimum subnormal and rounded a value just above a midpoint correctly. [Numerical contracts, source and adverse tests](results/gb300-2026-12-03/round16-bounded-reviewed-adversarial.zip) · [Reproducible RAFT source patch](results/gb300-2026-12-03/round16-bounded-reviewed.patch.gz)
+
+An independent FP64 study targeted the 10,000-key, 16-column reduction with the largest seeded scaled error. Four-shard streaming matched the exact CPU sum of rounded products on all eight million-row test inputs. It scanned the full label array for each of 5,000 repair groups on the mixed- and wide-exponent inputs. On Ada, that made it 59–65% slower than the historical modular control on those four off-lattice cases. The archive identifies the single linkage declaration that differs between the historical module and the branch. [1,280 GB300 timings, 48 Ada timings and integer oracle](results/gb300-2026-12-03/fp64-c16-high-key-evidence.zip)
+
+**757/777 cases met the 10% upstream limit.** This build preserves correctly rounded unweighted results and bounds the weighted FP32 error on the selected 64-column shapes. Cells outside the bounds are recomputed from their original rounded products. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round16-bounded-medians.csv) · [All timings](results/gb300-2026-12-03/round16-bounded-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round16-bounded-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round16-bounded-cuml.png) | 512/512 | 0.727× | 1.085× | [Ada and GB10](results/gb300-2026-12-03/round16-bounded-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round16-bounded-cuvs.png) | 220/240 | 0.690× | 4.836× | [Ada and GB10](results/gb300-2026-12-03/round16-bounded-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round16-bounded-training.png) | 25/25 | 0.901× | 1.063× | [B100 and H100](results/gb300-2026-12-03/round16-bounded-training.png) |
+
+The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 129.3 µs versus 26.7 µs upstream.
+
 ## Results against the 10% limit
 
 The combined FP32 and FP64 work met the limit on **756/777** GB300 cases through the original RAFT entry point. A second build with correctly rounded FP32 accumulation on the selected 64-column shapes met it on **756/777**. Each case uses a pinned upstream control at NVIDIA/raft `b74966fb`. Times above 1.10× exceed the limit. The reviewed PR is `315cede8`. [Independent full-grid measurements of proposals 2 and 3](#independent-gb300-measurements-of-proposals-2-and-3)
