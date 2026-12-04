@@ -5,6 +5,18 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Sixth full sweep
+
+**749/777 cases met the 10% upstream limit.** This revision combines exact four-column FP32 accumulation, a certified weighted FP64 reduction and the wide-feature fit kernel. It uses stream-ordered scratch for eligible large allocations on the stock allocator. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round6-medians.csv) · [All timings](results/gb300-2026-12-03/round6-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round6-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round6-cuml.png) | 511/512 | 0.721× | 1.281× | [Ada and GB10](results/gb300-2026-12-03/round6-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round6-cuvs.png) | 213/240 | 0.769× | 5.806× | [Ada and GB10](results/gb300-2026-12-03/round6-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round6-training.png) | 25/25 | 0.913× | 1.076× | [B100 and H100](results/gb300-2026-12-03/round6-training.png) |
+
+The largest slowdown was the unweighted uniform FP64 reduction at 10,000 keys and 4 columns. It took 132.4 µs versus 22.8 µs upstream.
+
 ## Fifth full sweep
 
 **748/777 cases met the 10% upstream limit.** This candidate adds unweighted FP64 values on a fixed lattice and replays exceptional cells. The paired controls are upstream b74966fb and the fourth-sweep kernels. The GB300 sweep collected 45,495 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round5-medians.csv) · [All timings](results/gb300-2026-12-03/round5-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round5-build.zip)
