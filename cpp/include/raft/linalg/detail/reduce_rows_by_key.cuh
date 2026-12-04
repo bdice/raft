@@ -112,7 +112,9 @@ template <int kRowsAhead,
           typename KeysIteratorT,
           typename WeightT,
           typename SumsT,
-          typename IdxT>
+          typename IdxT,
+          bool WholeRows   = false,
+          int DenseColumns = 0>
 RAFT_KERNEL __launch_bounds__(kPrivMaxThreads) rrbk_priv_kernel(DataIteratorT d_A,
                                                                 IdxT lda,
                                                                 const WeightT* d_weights,
@@ -124,12 +126,13 @@ RAFT_KERNEL __launch_bounds__(kPrivMaxThreads) rrbk_priv_kernel(DataIteratorT d_
                                                                 IdxT rows_per_part,
                                                                 SumsT* partials)
 {
+  if constexpr (DenseColumns > 0) { lda = ncols = tile_cols = DenseColumns; }
   extern __shared__ __align__(16) unsigned char rrbk_priv_smem[];
   SumsT* priv        = reinterpret_cast<SumsT*>(rrbk_priv_smem);
   const int n_copies = blockDim.x / tile_cols;
   const int c        = threadIdx.x % tile_cols;
   const int p        = threadIdx.x / tile_cols;
-  const IdxT col     = static_cast<IdxT>(blockIdx.y) * tile_cols + c;
+  const IdxT col     = WholeRows ? c : static_cast<IdxT>(blockIdx.y) * tile_cols + c;
   const IdxT r0      = static_cast<IdxT>(blockIdx.x) * rows_per_part;
   const IdxT r1      = std::min<IdxT>(r0 + rows_per_part, nrows);
   const IdxT n_copy  = nkeys * tile_cols;
@@ -137,7 +140,7 @@ RAFT_KERNEL __launch_bounds__(kPrivMaxThreads) rrbk_priv_kernel(DataIteratorT d_
     priv[i] = SumsT(0);
   }
   __syncthreads();
-  if (col < ncols) {
+  if (WholeRows || col < ncols) {
     SumsT* mine = priv + static_cast<IdxT>(p) * n_copy + c;
     for (IdxT r = r0 + p; r < r1; r += static_cast<IdxT>(kRowsAhead) * n_copies) {
       SumsT a[kRowsAhead], w[kRowsAhead];
@@ -160,12 +163,16 @@ RAFT_KERNEL __launch_bounds__(kPrivMaxThreads) rrbk_priv_kernel(DataIteratorT d_
   SumsT* out = partials + static_cast<IdxT>(blockIdx.x) * nkeys * ncols;
   for (IdxT i = threadIdx.x; i < n_copy; i += blockDim.x) {
     const IdxT cc = static_cast<IdxT>(blockIdx.y) * tile_cols + i % tile_cols;
-    if (cc >= ncols) { continue; }
+    if (!WholeRows && cc >= ncols) { continue; }
     SumsT t = SumsT(0);
     for (int q = 0; q < n_copies; ++q) {
       t += priv[static_cast<IdxT>(q) * n_copy + i];
     }
-    out[(i / tile_cols) * ncols + cc] = t;
+    if constexpr (WholeRows) {
+      partials[static_cast<size_t>(i) * gridDim.x + blockIdx.x] = t;
+    } else {
+      out[(i / tile_cols) * ncols + cc] = t;
+    }
   }
 }
 
@@ -196,6 +203,86 @@ RAFT_KERNEL rrbk_ordered_partials_kernel(const SumsT* partials,
     }
     d_sums[i] = s;
   }
+}
+
+template <typename SumsT, typename IdxT>
+RAFT_KERNEL rrbk_fold_private_transposed(const SumsT* partials, IdxT parts, IdxT width, SumsT* sums)
+{
+  const IdxT output = blockIdx.x * 4 + threadIdx.x / 32;
+  if (output >= width) { return; }
+  SumsT partial = 0;
+  for (IdxT p = threadIdx.x % 32; p < parts; p += 32) {
+    partial += partials[static_cast<size_t>(output) * parts + p];
+  }
+  for (int d = 16; d; d /= 2) {
+    partial += __shfl_down_sync(0xffffffffu, partial, d);
+  }
+  if (threadIdx.x % 32 == 0) { sums[output] += partial; }
+}
+
+template <typename DataIt, typename KeyIt, typename Weight, typename Sum, typename Index>
+void rrbk_priv_whole_rows(DataIt data,
+                          Index stride,
+                          KeyIt keys,
+                          const Weight* weights,
+                          Index rows,
+                          Index columns,
+                          Index key_count,
+                          Sum* sums,
+                          cudaStream_t stream,
+                          bool dry_run)
+{
+  const size_t copy_bytes = sizeof(Sum) * key_count * columns;
+  const auto copies =
+    static_cast<int>(std::min<size_t>(kPrivMaxThreads / columns, kPrivSmemBytes / copy_bytes));
+  const auto threads = static_cast<unsigned>(copies * columns);
+  // Fixed bounds provide enough independent loads while keeping partials small.
+  // The arithmetic tree must be identical on GPUs with different SM counts.
+  const Index max_parts     = threads >= 256 ? 304 : 608;
+  const Index rows_per_part = std::max<Index>(ceildiv(rows, max_parts), copies * 8);
+  const Index parts         = ceildiv(rows, rows_per_part);
+  const Index outputs       = key_count * columns;
+  rmm::device_uvector<Sum> partials(static_cast<size_t>(parts) * outputs, stream);
+  auto launch = [&]<int DenseColumns>() {
+    raft::launch_kernel({stream, copy_bytes * copies, dry_run},
+                        dim3(static_cast<unsigned>(parts)),
+                        dim3(threads),
+                        rrbk_priv_kernel<8, DataIt, KeyIt, Weight, Sum, Index, true, DenseColumns>,
+                        data,
+                        stride,
+                        weights,
+                        keys,
+                        rows,
+                        columns,
+                        key_count,
+                        static_cast<int>(columns),
+                        rows_per_part,
+                        partials.data());
+  };
+  if constexpr (sizeof(Index) == 4) {
+    switch (stride == columns ? columns : 0) {
+      case 1: launch.template operator()<1>(); break;
+      case 2: launch.template operator()<2>(); break;
+      case 4: launch.template operator()<4>(); break;
+      case 8: launch.template operator()<8>(); break;
+      case 16: launch.template operator()<16>(); break;
+      case 32: launch.template operator()<32>(); break;
+      case 64: launch.template operator()<64>(); break;
+      case 100: launch.template operator()<100>(); break;
+      case 128: launch.template operator()<128>(); break;
+      default: launch.template operator()<0>();
+    }
+  } else {
+    launch.template operator()<0>();
+  }
+  raft::launch_kernel({stream, 0, dry_run},
+                      dim3(static_cast<unsigned>(ceildiv(outputs, Index{4}))),
+                      dim3(128),
+                      rrbk_fold_private_transposed<Sum, Index>,
+                      static_cast<const Sum*>(partials.data()),
+                      parts,
+                      outputs,
+                      sums);
 }
 
 struct rrbk_priv_plan {
@@ -1794,6 +1881,26 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
   // On wide FP32 input, a column-tiled private reduction rereads keys and weights
   // for each tile. The sorted row path amortizes the sort over the full matrix.
   const bool wide_float = std::is_same_v<SumsT, float> && m >= 65'536 && n >= 512 && k <= 128;
+  if constexpr (std::is_same_v<SumsT, float> || std::is_same_v<SumsT, double>) {
+    if (k <= 100 && n <= 128 && sizeof(SumsT) * k * n <= kPrivSmemBytes / 2) {
+      // Leave headroom for the unrolled tail, intermediate indices, and grid stride.
+      if (m < (1 << 30) && ld <= (int64_t{1} << 30) / m) {
+        rrbk_priv_whole_rows(d_A,
+                             static_cast<int>(ld),
+                             d_keys,
+                             d_weights,
+                             static_cast<int>(m),
+                             static_cast<int>(n),
+                             static_cast<int>(k),
+                             d_sums,
+                             st,
+                             dry_run);
+      } else {
+        rrbk_priv_whole_rows(d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run);
+      }
+      return;
+    }
+  }
   if (!wide_float && rrbk_make_priv_plan<SumsT>(m, n, k).ok) {
     rrbk_priv(d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run);
     return;
