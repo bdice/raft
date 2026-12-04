@@ -33,6 +33,18 @@ We repeated all 24 shapes initially above 1.06× upstream, rotating the upstream
 
 The largest reproducible regression is the weighted uniform FP32 case at 10,000 keys and 16 columns. Its paired medians were 129.12 µs on the fork and 27.26 µs upstream. The corresponding four-column medians were 37.57 and 19.07 µs. [All 777 medians and sample counts](results/gb300-2026-12-03/round14-rdc-recheck-all-medians.csv) · [Per-round comparisons](results/gb300-2026-12-03/round14-rdc-recheck-medians.csv) · [Raw recheck timings](results/gb300-2026-12-03/round14-rdc-recheck-samples.csv.gz)
 
+### Numerical error on the 21 remaining regressions
+
+The GB300 reproduced all 2,310,000 output words over three checked calls per shape. All outputs were finite. The independent CPU reference sums the individually rounded products exactly, then rounds once to the output type. Scaled error measures the absolute error against the exact sum before final rounding, divided by machine epsilon times the sum of the absolute products.
+
+| Cases | Output words | Correctly rounded | Largest scaled error | Words above one scaled unit |
+|---|---:|---:|---:|---:|
+| 7 FP32 cases at 1, 4 or 16 columns | 442,000 | 442,000 | 0.219 | 0 |
+| 4 FP32 cases at 64 columns | 1,408,000 | 296,651 | 1.254 | 11 |
+| 10 FP64 cases at 1, 4 or 16 columns | 460,000 | 332,537 | 0.306 | 0 |
+
+The 64-column calculation shows the largest error on the seeded benchmark. The separate extreme-input tests below also exercise cancellation, rounding midpoints and nonfinite values. [CPU checker, source snapshot and full per-case measurements](results/gb300-2026-12-03/round14-rdc-slow-accuracy.zip)
+
 ## Isolated FP32 dispatch at 1,000 keys and 16 columns
 
 **757/777 cases met the 10% upstream limit.** This build isolates the 768–1,536-key FP32 dispatch on the preceding fixed-order source. Upstream, the preceding fork and the isolated change were timed in the same sweep. The GB300 sweep collected 45,495 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round14-smallc16-medians.csv) · [All timings](results/gb300-2026-12-03/round14-smallc16-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round14-smallc16-build.zip)
@@ -118,6 +130,8 @@ On four adversarial 64-column inputs, GB300 and Ada produced identical bytes on 
 Two experimental 64-column folds correctly rounded every adversarial output on both GPUs, including the cancellation, midpoint and nonfinite cases above. They also passed the 65,538-row split-key and graph-replay checks. Their arithmetic and replay cost exceeded the performance budget. At 10,000 uniform keys the weighted medians were 570.8 µs using directed FP64 intervals and 707.7 µs using a maximum-magnitude error bound. The paired controls were 217.2 µs for the preceding fork and 74.4 µs upstream. Narrowing just the radix keys to 16 bits preserved the earlier arithmetic and took 204.9 µs in a separate run. [Native timings, both GPU fixtures and exact source](results/gb300-2026-12-03/csr64-rounding-certificates.zip)
 
 ### Targeted FP32 and FP64 experiments
+
+Three FP32 variants at 16 and 64 columns also reproduced the integer reference for all 28.8 million output-word comparisons per GPU on GB300 and Ada. The per-key count versions include tests immediately below, at and above their 256-row certification limit. [Wide FP32 tests, compiled-source fingerprints and output checks](results/gb300-2026-12-03/round14-wide-mass-oracles.zip)
 
 The three narrow FP32 sign-plane variants reproduced the independent integer oracle for 1.8 million output words on each of GB300 and Ada, including cancellation, subnormals, nonfinite values and invalid row labels. [Numerical fixtures, exact source and per-device results](results/gb300-2026-12-03/round14-narrow-mass-oracles.zip)
 
