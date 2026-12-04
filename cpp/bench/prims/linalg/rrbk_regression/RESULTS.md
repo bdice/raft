@@ -5,6 +5,18 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Fourth full sweep
+
+**745/777 cases met the 10% upstream limit.** This GB300 run paired the core production kernels with NVIDIA/raft `b74966fb` in rotated order. It recorded 30,330 unprofiled samples and used the same per-case median gate as the third sweep. [All case medians](results/gb300-2026-12-03/round4-medians.csv) · [Timing samples](results/gb300-2026-12-03/round4-timings.csv.gz) · [Measured source patch](results/gb300-2026-12-03/round4-kernel.patch.gz)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round4-cuml.png) | 509/512 | 0.731× | 1.249× | [Ada and GB10](results/gb300-2026-12-03/round4-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round4-cuvs.png) | 211/240 | 0.817× | 9.473× | [Ada and GB10](results/gb300-2026-12-03/round4-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round4-training.png) | 25/25 | 0.915× | 1.094× | [B100 and H100](results/gb300-2026-12-03/round4-training.png) |
+
+The largest relative slowdown was weighted uniform FP32 at 10,000 keys and 4 columns. It took 180.7 µs against 19.1 µs upstream. All 752 reductions produced matching warm-up and final-sample hashes. The Ada comparison matched all 720 materialized inputs and all 32 procedural inputs. The 32 used the extreme-product revision; its changes apply to weighted narrow FP64 and leave the tested wide reductions on the verified arithmetic path. [Per-shape numerical evidence](results/gb300-2026-12-03/round4-reproducibility.csv)
+
 ## Third full sweep, December 3
 
 **746 of 777 cases met the 10% upstream limit. All 25 balanced training fits passed.** The GB300 ran upstream `b74966fb`, reviewed PR head `315cede8`, and the revised RAFT kernels in rotated order. The closest training fit was 10,000 clusters by 128 features, at 262.7 ms versus 239.5 ms upstream (1.0965×). The reviewed PR exceeded the limit in 14 of the 25 fits in this sweep. [45,495 timing samples](results/gb300-2026-12-03/round3-timings.csv.gz) · [Case medians](results/gb300-2026-12-03/round3-medians.csv)
