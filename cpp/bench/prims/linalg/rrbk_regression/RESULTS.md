@@ -33,6 +33,19 @@ We repeated all 24 shapes initially above 1.06× upstream, rotating the upstream
 
 The largest reproducible regression is the weighted uniform FP32 case at 10,000 keys and 16 columns. Its paired medians were 129.12 µs on the fork and 27.26 µs upstream. The corresponding four-column medians were 37.57 and 19.07 µs. [All 777 medians and sample counts](results/gb300-2026-12-03/round14-rdc-recheck-all-medians.csv) · [Per-round comparisons](results/gb300-2026-12-03/round14-rdc-recheck-medians.csv) · [Raw recheck timings](results/gb300-2026-12-03/round14-rdc-recheck-samples.csv.gz)
 
+### GB300 profiles for the 10,000-key weighted FP32 regressions
+
+The Systems and Compute captures used the upstream and fork binaries from the CUDA device-link sweep. Each unprofiled median uses twenty cold-cache repetitions with one million uniform labels.
+
+| Keys × columns | Build | Unprofiled µs | Time with a kernel or memset active in Systems, µs | Profiled kernel | Its duration in Compute, µs |
+|---|---|---:|---:|---|---:|
+| 10,000 × 16 | Upstream | 27.264 | 22.944 | `sum_rows_by_key_kernel_rowmajor_elementwise` | 20.672 |
+| 10,000 × 16 | Fork | 114.256 | 47.872 | `scatter` | 37.408 |
+| 10,000 × 1 | Fork | 24.656 | 14.336 | `rrbk_compact_add_paired` | 10.176 |
+| 10,000 × 1 | Upstream | 19.104 | 23.489 | `sum_rows_by_key_kernel_rowmajor_elementwise` | 23.776 |
+
+[Kernel counters, event boundaries and build fingerprints](results/gb300-2026-12-03/nsight-round14-rdc-misses.zip)
+
 ### Numerical error on the 21 remaining regressions
 
 The GB300 reproduced all 2,310,000 output words over three checked calls per shape. All outputs were finite. The independent CPU reference sums the individually rounded products exactly, then rounds once to the output type. Scaled error measures the absolute error against the exact sum before final rounding, divided by machine epsilon times the sum of the absolute products.
