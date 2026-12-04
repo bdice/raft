@@ -5,6 +5,24 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Eleventh full sweep
+
+**753/777 cases met the 10% upstream limit.** This build samples frequent FP32 keys for 16-column reductions, gathers weighted 256-column rows in a fixed order and shortens FP64 integer rounding. Every timing uses the original allocator-backed API. RAFT also exposes the optional caller-owned workspace through a separately named function that preserves legacy function-pointer deduction. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round11-medians.csv) · [All timings](results/gb300-2026-12-03/round11-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round11-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round11-cuml.png) | 512/512 | 0.719× | 1.081× | [Ada and GB10](results/gb300-2026-12-03/round11-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round11-cuvs.png) | 216/240 | 0.728× | 6.661× | [Ada and GB10](results/gb300-2026-12-03/round11-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round11-training.png) | 25/25 | 0.904× | 1.080× | [B100 and H100](results/gb300-2026-12-03/round11-training.png) |
+
+The largest slowdown was the weighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 181.6 µs versus 27.3 µs upstream.
+
+<!-- round11-focused-results -->
+The focused heatmap compares the reviewed PR and the fork at 1,000 and 10,000 keys, using each run’s paired upstream median. Four additional interleaved rounds independently confirmed the FP64 change. At 10,000 uniform keys and 16 columns, weighted time fell from 146.37 to 139.60 µs, against 66.14 µs upstream. The corresponding unweighted times were 122.67, 116.86 and 64.13 µs. Both builds failed the 10% limit on these uniform inputs. On the GB300 and Ada, all six public-workspace fixtures passed. Each of nine forced allocation failures per GPU reproduced the complete ordinary 256-column output. [Reviewed PR and fork heatmap](results/gb300-2026-12-03/round11-cuvs-reviewed-focus.png) · [Rotated medians](results/gb300-2026-12-03/narrow-rounding-medians.csv) · [Raw rechecks](results/gb300-2026-12-03/narrow-rounding-rechecks.zip) · [Workspace and fallback fixtures](results/gb300-2026-12-03/round11-workspace-fallback.zip)
+
+<!-- round11-direct-checks -->
+The eleventh build produced the same fingerprints on the GB300 and Ada for all 752 reductions. The Ada materialized 720 inputs and generated the remaining 32 full-size inputs on demand. The native unit build passed 77 tests. All 752 native reductions matched their sweep fingerprint in five additional byte-for-byte comparisons. The eleventh build also reproduced the complete centroid arrays over three fits at all 25 shapes on the GB300. [Numerical checks and exact test source](results/gb300-2026-12-03/round11-direct-checks.zip)
+
 ## Tenth full sweep
 
 **752/777 cases met the 10% upstream limit.** This build adds a RAFT workspace-size query and an overload for reusable device storage. All three grids used the existing allocator-backed call. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round10-medians.csv) · [All timings](results/gb300-2026-12-03/round10-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round10-build.zip)
