@@ -53,6 +53,22 @@ The historical reduction figures published ratios rounded to two decimals. Their
 
 To reconstruct the exact measured header, apply the decompressed patch to `248fd2da0935c459b17649c67a985bc2e6776df5`. The resulting file's SHA-256 is `0e7546f227272a1b3aa757c56ef6127fcc277d88c554f551b0f836e347bacbb1`. [Measured kernel patch](results/gb300-2026-12-03/round2-kernel.patch.gz)
 
+## Independent GB300 measurements of proposals 2 and 3
+
+All four builds ran on the same GB300 in rotated order across 777 input configurations. The common baseline is NVIDIA/raft `b74966fb`. The experiment includes 20 cold-cache reductions per case and five complete training fits per case, for 60,660 timed samples. [Raw timings](results/gb300-2026-12-03/proposals-timings.csv.gz) · [Isolated kernel patches](results/gb300-2026-12-03/ablations.zip) · [Combined kernel patch](results/gb300-2026-12-03/proposals-combined.patch.gz)
+
+| RAFT variant | cuML within 10% | cuVS within 10% | Training within 10% | Case medians |
+|---|---:|---:|---:|---|
+| FP32 four-column bin layout and aligned loads | [271/512](results/gb300-2026-12-03/proposal2-cuml.png) | [157/240](results/gb300-2026-12-03/proposal2-cuvs.png) | [14/25](results/gb300-2026-12-03/proposal2-training.png) | [CSV](results/gb300-2026-12-03/proposal2-medians.csv) |
+| FP64 packed coarse buckets | [265/512](results/gb300-2026-12-03/proposal3-packed-cuml.png) | [165/240](results/gb300-2026-12-03/proposal3-packed-cuvs.png) | [14/25](results/gb300-2026-12-03/proposal3-packed-training.png) | [CSV](results/gb300-2026-12-03/proposal3-packed-medians.csv) |
+| FP32 layout and FP64 packed buckets | [263/512](results/gb300-2026-12-03/proposals-combined-cuml.png) | [159/240](results/gb300-2026-12-03/proposals-combined-cuvs.png) | [13/25](results/gb300-2026-12-03/proposals-combined-training.png) | [CSV](results/gb300-2026-12-03/proposals-combined-medians.csv) |
+
+- FP32 four-column bin layout and aligned loads, FP32, 10,000 keys × 4 weighted columns, uniform 261.2 µs vs 19.8 µs upstream, Zipf 846.9 µs vs 223.9 µs upstream.
+- FP64 packed coarse buckets, FP64, 10,000 keys × 4 weighted columns, uniform 319.8 µs vs 23.2 µs upstream, Zipf 324.6 µs vs 363.2 µs upstream.
+- FP32 layout and FP64 packed buckets, FP32, 10,000 keys × 4 weighted columns, uniform 200.5 µs vs 19.8 µs upstream, Zipf 813.9 µs vs 223.9 µs upstream.
+
+The independent and combined FP64 builds both use the packed row-index version of the coarse-bucket proposal. The three training heatmaps include the B100 and H100 review references. For reductions, compare the isolated FP32 build with the published Ada and GB10 runs on [cuML](results/gb300-2026-12-03/proposal2-cuml-history.png) and [cuVS](results/gb300-2026-12-03/proposal2-cuvs-history.png), or use the FP64 comparisons for [cuML](results/gb300-2026-12-03/proposal3-packed-cuml-history.png) and [cuVS](results/gb300-2026-12-03/proposal3-packed-cuvs-history.png).
+
 ## Four-column FP32 bins and FP64 coarse buckets, December 3
 
 The first combined implementation exceeded the 10% time budget in **343 of 777 cases**. The previous fork exceeded the budget in 332 cases in a separate sweep. Both comparisons use the same GB300 and upstream commit `b74966fb`. The combined run paired the baseline with the new kernels, alternating build order across 777 shuffled shapes and collecting 30,330 unprofiled samples. All 752 reductions matched their warm-up output hashes on the last timed repetition, and all 52 CUDA tests at this checkpoint passed. [FP32 implementation](https://github.com/bdice/raft/commit/d660e611) · [FP64 implementation](https://github.com/bdice/raft/commit/156346fb) · [All case medians](results/gb300-2026-12-03/initial-medians.csv)
