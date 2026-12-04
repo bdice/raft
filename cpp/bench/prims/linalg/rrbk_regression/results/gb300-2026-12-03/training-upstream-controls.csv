@@ -1,0 +1,9 @@
+gpu,revision,clusters,features,full_fits_including_warmup,status,centroid_fnv1a64
+Ada,b74966fbea46a48021b2fdcc36889f9a123aeaeb,10,32,4,repeatable,4abb50661b651f5d
+GB300,b74966fbea46a48021b2fdcc36889f9a123aeaeb,10,32,3,repeatable,c3e9f45daff30744
+Ada,b74966fbea46a48021b2fdcc36889f9a123aeaeb,1000,128,4,repeatable,2db792f9712cdd22
+GB300,b74966fbea46a48021b2fdcc36889f9a123aeaeb,1000,128,3,not_repeatable,
+Ada,315cede844dbf2a152c265cb3857936ee5b912ef,10,32,4,repeatable,4abb50661b651f5d
+GB300,315cede844dbf2a152c265cb3857936ee5b912ef,10,32,3,repeatable,4e563712a62cdad2
+Ada,315cede844dbf2a152c265cb3857936ee5b912ef,1000,128,4,repeatable,2db792f9712cdd22
+GB300,315cede844dbf2a152c265cb3857936ee5b912ef,1000,128,3,repeatable,a1ac4ab47d45fb06
