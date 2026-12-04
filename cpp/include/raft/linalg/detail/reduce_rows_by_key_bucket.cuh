@@ -29,6 +29,7 @@ constexpr int kMaxRows                  = 4'000'000;
 constexpr int kMinKeys                  = 512;
 constexpr int kMaxKeys                  = 65'536;
 constexpr int kFineBits                 = 7;
+constexpr int kLocalRadixBits           = 4;
 constexpr int kFineKeys                 = 1 << kFineBits;
 constexpr int kThreads                  = 128;
 constexpr int kItems                    = 8;
@@ -45,6 +46,8 @@ struct plan {
   int keys;
   int buckets;
   int max_tiles;
+  int row_bits;
+  uint32_t row_mask;
   int sort_end_bit;
 };
 
@@ -57,32 +60,39 @@ inline bool make_plan(int64_t lda, int64_t rows, int64_t cols, int64_t keys, pla
   if (rows > 1 && lda > (std::numeric_limits<int64_t>::max() - (cols - 1)) / (rows - 1)) {
     return false;
   }
-  auto n      = static_cast<int>(rows);
-  auto k      = static_cast<int>(keys);
-  int end_bit = kFineBits + 1;
-  while ((uint32_t{1} << end_bit) < static_cast<uint32_t>(k)) {
-    ++end_bit;
-  }
+  const auto n      = static_cast<int>(rows);
+  const auto k      = static_cast<int>(keys);
   const int buckets = divide_up(k, kFineKeys);
+  int row_bits      = 0;
+  while ((uint64_t{1} << row_bits) < static_cast<uint64_t>(n)) {
+    ++row_bits;
+  }
+  int coarse_bits = 0;
+  while ((uint64_t{1} << coarse_bits) < static_cast<uint64_t>(buckets)) {
+    ++coarse_bits;
+  }
+  const int sort_end_bit = row_bits + coarse_bits;
+  if (sort_end_bit > std::numeric_limits<uint32_t>::digits) { return false; }
+  const auto row_mask = static_cast<uint32_t>((uint64_t{1} << row_bits) - 1);
   // Sum of ceil(bucket_rows / tile_rows) <= ceil(total_rows / tile_rows) + buckets.
-  result = {n, k, buckets, divide_up(n, kTileRows) + buckets, end_bit};
+  result = {n, k, buckets, divide_up(n, kTileRows) + buckets, row_bits, row_mask, sort_end_bit};
   return true;
 }
 
 template <typename KeyIt>
-RAFT_KERNEL make_sort_input(KeyIt input, int rows, uint32_t* keys, uint32_t* row_ids)
+RAFT_KERNEL make_sort_input(KeyIt input, int rows, int row_bits, uint32_t* packed_rows)
 {
   const int row = blockIdx.x * blockDim.x + threadIdx.x;
   if (row < rows) {
-    keys[row]    = static_cast<uint32_t>(input[row]);
-    row_ids[row] = row;
+    const auto bucket = static_cast<uint32_t>(input[row]) >> kFineBits;
+    packed_rows[row]  = (bucket << row_bits) | static_cast<uint32_t>(row);
   }
 }
 
 // One CTA can locate every coarse boundary and scan all tile counts, including the final
 // sentinel. BlockScan sees counts in logical bucket order, including zeros for empty buckets.
 RAFT_KERNEL build_bucket_plan(
-  const uint32_t* keys, int rows, int buckets, int* starts, int* tile_starts)
+  const uint32_t* packed_rows, int rows, int row_bits, int buckets, int* starts, int* tile_starts)
 {
   using scan_t = cub::BlockScan<int, kSetupThreads>;
   __shared__ typename scan_t::TempStorage scan_storage;
@@ -96,7 +106,7 @@ RAFT_KERNEL build_bucket_plan(
       int hi = rows;
       while (lo < hi) {
         const int mid = lo + (hi - lo) / 2;
-        if ((keys[mid] >> kFineBits) < static_cast<uint32_t>(bucket)) {
+        if ((packed_rows[mid] >> row_bits) < static_cast<uint32_t>(bucket)) {
           lo = mid + 1;
         } else {
           hi = mid;
@@ -133,12 +143,13 @@ __device__ __forceinline__ double canonical_sum(double value)
 
 // Fixed lane-to-row order. In the four-column case, neighboring lanes access the
 // four values from the same row. Works with padded lda and unaligned inputs.
-template <int Columns, typename Weight>
+template <int Columns, typename Weight, typename KeyIt>
 RAFT_KERNEL bucket_tile_reduce(const double* matrix,
                                int64_t lda,
                                const Weight* weights,
-                               const uint32_t* keys,
-                               const uint32_t* row_ids,
+                               KeyIt input_keys,
+                               const uint32_t* packed_rows,
+                               uint32_t row_mask,
                                const int* starts,
                                const int* tile_starts,
                                int key_count,
@@ -170,7 +181,7 @@ RAFT_KERNEL bucket_tile_reduce(const double* matrix,
   const int size      = remaining < kTileRows ? remaining : kTileRows;
 
   using load_t = cub::BlockLoad<uint32_t, kThreads, kItems, cub::BLOCK_LOAD_WARP_TRANSPOSE>;
-  using sort_t = cub::BlockRadixSort<uint32_t, kThreads, kItems, uint32_t, kFineBits>;
+  using sort_t = cub::BlockRadixSort<uint32_t, kThreads, kItems, uint32_t, kLocalRadixBits>;
   __shared__ union {
     typename load_t::TempStorage load;
     typename sort_t::TempStorage sort;
@@ -184,12 +195,18 @@ RAFT_KERNEL bucket_tile_reduce(const double* matrix,
     key_end[key]   = 0;
   }
 
-  // Use the maximum low-bit key for padding. Because the input is blocked and the sort
-  // is stable, padding with that same key stays behind the last real row.
+  // The coarser sort moved one word per row. Recover fine keys from the input here.
   uint32_t local_keys[kItems], local_rows[kItems];
-  load_t(tmp.load).Load(keys + first, local_keys, size, uint32_t{kFineKeys - 1});
-  __syncthreads();
-  load_t(tmp.load).Load(row_ids + first, local_rows, size, uint32_t{0});
+  load_t(tmp.load).Load(packed_rows + first, local_rows, size, uint32_t{0});
+#pragma unroll
+  for (int item = 0; item < kItems; ++item) {
+    const int position = threadIdx.x * kItems + item;
+    const auto row     = local_rows[item] & row_mask;
+    local_rows[item]   = row;
+    // The stable sort leaves padded copies of the maximum key behind its real rows.
+    local_keys[item] = position < size ? static_cast<uint32_t>(input_keys[row]) & (kFineKeys - 1)
+                                       : static_cast<uint32_t>(kFineKeys - 1);
+  }
   __syncthreads();
   sort_t(tmp.sort).SortBlockedToStriped(local_keys, local_rows, 0, kFineBits);
 #pragma unroll
@@ -224,7 +241,12 @@ RAFT_KERNEL bucket_tile_reduce(const double* matrix,
     if (key >= key_count) { break; }
     const int begin = key_begin[local_key];
     const int end   = key_end[local_key];
-    double sum      = 0;
+    const int slot  = tile * kFineKeys + local_key;
+    if (begin == end) {
+      if (!single_tile && lane_in_group == 0) { present[slot] = 0; }
+      continue;
+    }
+    double sum = 0;
     for (int position = begin + row_lane; position < end; position += kRowLanes) {
       const uint32_t row  = tile_rows[position];
       const double weight = weights != nullptr ? static_cast<double>(weights[row]) : 1.0;
@@ -235,14 +257,11 @@ RAFT_KERNEL bucket_tile_reduce(const double* matrix,
     }
     if (row_lane == 0) {
       if (single_tile) {
-        if (begin != end) {
-          const int output = key * Columns + column;
-          sums[output]     = canonical_sum(__dadd_rn(sums[output], sum));
-        }
+        const int output = key * Columns + column;
+        sums[output]     = canonical_sum(__dadd_rn(sums[output], sum));
       } else {
-        const int slot = tile * kFineKeys + local_key;
-        if (column == 0) { present[slot] = begin != end; }
-        if (begin != end) { partials[slot * Columns + column] = sum; }
+        if (column == 0) { present[slot] = 1; }
+        partials[slot * Columns + column] = sum;
       }
     }
   }
@@ -305,17 +324,12 @@ bool try_reduce(const double* matrix,
   plan shape;
   if (!make_plan(lda, rows, cols, keys, shape)) { return false; }
 
-  cub::DoubleBuffer<uint32_t> key_buffers(nullptr, nullptr);
-  cub::DoubleBuffer<uint32_t> row_buffers(nullptr, nullptr);
+  cub::DoubleBuffer<uint32_t> packed_buffers(nullptr, nullptr);
   std::size_t sort_bytes = 0;
-  RAFT_CUDA_TRY(cub::DeviceRadixSort::SortPairs(nullptr,
-                                                sort_bytes,
-                                                key_buffers,
-                                                row_buffers,
-                                                shape.rows,
-                                                kFineBits,
-                                                shape.sort_end_bit,
-                                                stream));
+  // DeviceRadixSort is stable over the selected bit range. Equal coarse keys therefore
+  // keep input row order even though their lower row-index bits differ.
+  RAFT_CUDA_TRY(cub::DeviceRadixSort::SortKeys(
+    nullptr, sort_bytes, packed_buffers, shape.rows, shape.row_bits, shape.sort_end_bit, stream));
 
   // The shape caps bound these products well below SIZE_MAX. Preserve the allocator's
   // alignment for every array and for CUB's temp buffer within this single allocation.
@@ -328,10 +342,8 @@ bool try_reduce(const double* matrix,
   const auto row_bytes          = sizeof(uint32_t) * static_cast<std::size_t>(shape.rows);
   const auto bound_bytes        = sizeof(int) * static_cast<std::size_t>(shape.buckets + 1);
   const auto slots              = static_cast<std::size_t>(shape.max_tiles) * kFineKeys;
-  const auto keys_offset        = reserve(row_bytes);
-  const auto keys_alt_offset    = reserve(row_bytes);
-  const auto rows_offset        = reserve(row_bytes);
-  const auto rows_alt_offset    = reserve(row_bytes);
+  const auto packed_offset      = reserve(row_bytes);
+  const auto alternate_offset   = reserve(row_bytes);
   const auto starts_offset      = reserve(bound_bytes);
   const auto tile_starts_offset = reserve(bound_bytes);
   const auto partials_offset    = reserve(sizeof(double) * slots * static_cast<std::size_t>(cols));
@@ -341,37 +353,34 @@ bool try_reduce(const double* matrix,
   if (dry_run) { return true; }
 
   auto* scratch        = static_cast<char*>(storage.data());
-  auto* coarse_keys    = reinterpret_cast<uint32_t*>(scratch + keys_offset);
-  auto* alternate_keys = reinterpret_cast<uint32_t*>(scratch + keys_alt_offset);
-  auto* row_ids        = reinterpret_cast<uint32_t*>(scratch + rows_offset);
-  auto* alternate_rows = reinterpret_cast<uint32_t*>(scratch + rows_alt_offset);
+  auto* packed_rows    = reinterpret_cast<uint32_t*>(scratch + packed_offset);
+  auto* alternate_rows = reinterpret_cast<uint32_t*>(scratch + alternate_offset);
   auto* starts         = reinterpret_cast<int*>(scratch + starts_offset);
   auto* tile_starts    = reinterpret_cast<int*>(scratch + tile_starts_offset);
   auto* partials       = reinterpret_cast<double*>(scratch + partials_offset);
   auto* present        = reinterpret_cast<uint8_t*>(scratch + present_offset);
-  key_buffers          = cub::DoubleBuffer<uint32_t>(coarse_keys, alternate_keys);
-  row_buffers          = cub::DoubleBuffer<uint32_t>(row_ids, alternate_rows);
+  packed_buffers       = cub::DoubleBuffer<uint32_t>(packed_rows, alternate_rows);
   make_sort_input<<<divide_up(shape.rows, 256), 256, 0, stream>>>(
-    input_keys, shape.rows, key_buffers.Current(), row_buffers.Current());
+    input_keys, shape.rows, shape.row_bits, packed_buffers.Current());
   RAFT_CUDA_TRY(cudaPeekAtLastError());
-  RAFT_CUDA_TRY(cub::DeviceRadixSort::SortPairs(scratch + temp_offset,
-                                                sort_bytes,
-                                                key_buffers,
-                                                row_buffers,
-                                                shape.rows,
-                                                kFineBits,
-                                                shape.sort_end_bit,
-                                                stream));
+  RAFT_CUDA_TRY(cub::DeviceRadixSort::SortKeys(scratch + temp_offset,
+                                               sort_bytes,
+                                               packed_buffers,
+                                               shape.rows,
+                                               shape.row_bits,
+                                               shape.sort_end_bit,
+                                               stream));
   build_bucket_plan<<<1, kSetupThreads, 0, stream>>>(
-    key_buffers.Current(), shape.rows, shape.buckets, starts, tile_starts);
+    packed_buffers.Current(), shape.rows, shape.row_bits, shape.buckets, starts, tile_starts);
   RAFT_CUDA_TRY(cudaPeekAtLastError());
 
   auto launch = [&]<int Columns>() {
     bucket_tile_reduce<Columns><<<shape.max_tiles, kThreads, 0, stream>>>(matrix,
                                                                           lda,
                                                                           weights,
-                                                                          key_buffers.Current(),
-                                                                          row_buffers.Current(),
+                                                                          input_keys,
+                                                                          packed_buffers.Current(),
+                                                                          shape.row_mask,
                                                                           starts,
                                                                           tile_starts,
                                                                           shape.keys,
