@@ -166,6 +166,10 @@ std::size_t reduce_rows_by_key_workspace_size(std::int64_t lda,
     bytes =
       detail::rrbk_fp64_q52_credit::workspace_bytes(lda, nrows, ncols, nkeys, weighted, reset_sums);
     if (bytes == 0) {
+      bytes = detail::rrbk_fp64_stream_wrap::workspace_bytes(
+        lda, nrows, ncols, nkeys, weighted, reset_sums);
+    }
+    if (bytes == 0) {
       bytes =
         weighted
           ? detail::rrbk_certified54::workspace_bytes(lda, nrows, ncols, nkeys, reset_sums)

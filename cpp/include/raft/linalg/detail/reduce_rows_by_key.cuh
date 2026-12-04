@@ -12,6 +12,7 @@
 #include "reduce_rows_by_key_fp32_hot_directory.cuh"
 #include "reduce_rows_by_key_fp64_c16_modular.cuh"
 #include "reduce_rows_by_key_fp64_q52_credit.cuh"
+#include "reduce_rows_by_key_fp64_stream_wrap.cuh"
 #include "reduce_rows_by_key_fp64_three_limb.cuh"
 #include "reduce_rows_by_key_scratch.cuh"
 
@@ -3723,6 +3724,10 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
     std::is_same_v<DataIteratorT, const double*> || std::is_same_v<DataIteratorT, double*>;
   if constexpr (std::is_same_v<SumsT, double> && kIsDoublePointer) {
     if (rrbk_fp64_q52_credit::try_reduce(
+          d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run, reset_sums, workspace)) {
+      return;
+    }
+    if (rrbk_fp64_stream_wrap::try_reduce(
           d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run, reset_sums, workspace)) {
       return;
     }

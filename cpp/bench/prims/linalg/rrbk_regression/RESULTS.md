@@ -5,9 +5,32 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Isolated narrow FP64 sweep
+
+**756/777 cases met the 10% upstream limit.** The FP64 trial uses fixed-point accumulation, a 100-bit rounding interval, and exact replay for unresolved outputs. The GB300 timings include the original RAFT call and its temporary allocations. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round13-fp64-isolate-medians.csv) · [All timings](results/gb300-2026-12-03/round13-fp64-isolate-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round13-fp64-isolate-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round13-fp64-isolate-cuml.png) | 512/512 | 0.719× | 1.069× | [Ada and GB10](results/gb300-2026-12-03/round13-fp64-isolate-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round13-fp64-isolate-cuvs.png) | 219/240 | 0.695× | 4.701× | [Ada and GB10](results/gb300-2026-12-03/round13-fp64-isolate-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round13-fp64-isolate-training.png) | 25/25 | 0.906× | 1.060× | [B100 and H100](results/gb300-2026-12-03/round13-fp64-isolate-training.png) |
+
+The largest slowdown was the weighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 128.2 µs versus 27.3 µs upstream.
+
+<!-- fp64-13-isolated-comparison -->
+In the two full sweeps, uniform weighted FP64 timings changed as follows. The upstream column uses the control paired with the FP64 trial.
+
+| Keys | Columns | Round twelve (µs) | FP64 trial (µs) | Upstream (µs) |
+|---:|---:|---:|---:|---:|
+| 1,000 | 4 | 67.06 | 45.71 | 26.06 |
+| 10,000 | 1 | 40.08 | 36.85 | 23.17 |
+| 10,000 | 4 | 65.25 | 47.78 | 23.17 |
+
+The GB300 and Ada produced identical bytes for all 544,000 output words across 40 shape and input-family combinations. The arrays also matched the independent integer oracle for the specified FP64 product semantics. [Per-case word counts and array hashes](results/gb300-2026-12-03/round13-fp64-native-ada-words.csv)
+
 ## Four- and sixteen-column FP32 sweep
 
-**755/777 cases met the 10% upstream limit.** This RAFT build adds sampled replication to four-column FP32 reductions with 8,192 to 16,384 keys. It includes the preceding 16-column change and uses the original allocator-backed calling convention. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round13-fp32-pair-medians.csv) · [All timings](results/gb300-2026-12-03/round13-fp32-pair-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round13-fp32-pair-build.zip)
+**755/777 cases met the 10% upstream limit.** This RAFT build adds sampled replication to four-column FP32 reductions with 8,192 to 10,000 keys. It includes the preceding 16-column change and uses the original allocator-backed calling convention. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round13-fp32-pair-medians.csv) · [All timings](results/gb300-2026-12-03/round13-fp32-pair-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round13-fp32-pair-build.zip)
 
 | Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
 |---|---:|---:|---:|---|

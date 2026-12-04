@@ -1457,6 +1457,75 @@ TEST(ReduceRowsByKey, FP32WeightedTileMasksPreserveColumnAndRowOrder)
   }
 }
 
+TEST(ReduceRowsByKey, FP64StreamWrapExactAndCallerWorkspace)
+{
+  constexpr int64_t rows = 262144, cols = 4, keys = 777, stride = 7;
+  constexpr auto tiny = std::numeric_limits<double>::denorm_min();
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle);
+  std::vector<double> matrix(rows * stride + 1, 0.0), weights(rows, 1.0);
+  std::vector<double> expected(keys * cols), actual(expected.size());
+  std::vector<uint64_t> labels(rows, (uint64_t{1} << 32) + 1);
+  int64_t row = 0;
+  auto put = [&](uint64_t key, int col, double value) {
+    labels[row] = key;
+    matrix[1 + row * stride + col] = value;
+    ++row;
+  };
+  const double high = std::nextafter(0x1p18, 0.0);
+  put(1, 0, high);
+  put(1, 0, -high);
+  put(1, 0, 0x1p-41 + 0x1p-93);
+  put(1, 0, -0x1p-41);
+  expected[1 * cols + 0] = 0x1p-93;
+  put(1, 1, 1.0);
+  put(1, 1, 0x1p-53);
+  put(1, 1, 0x1p-93);
+  expected[1 * cols + 1] = std::nextafter(1.0, 2.0);
+  put(1, 2, 0x1p901);
+  put(1, 2, -0x1p901);
+  put(1, 2, -0x1p-800);
+  expected[1 * cols + 2] = -0x1p-800;
+  put(1, 3, -tiny);
+  expected[1 * cols + 3] = -tiny;
+  put(2, 0, 0x1p901);
+  put(2, 0, 0x1p845);
+  expected[2 * cols + 0] = 0x1p901;
+  put((uint64_t{1} << 32) + 1, 0, 0x1p901);
+  put(keys - 1, 3, -0.25);
+  expected[(keys - 1) * cols + 3] = -0.25;
+
+  rmm::device_uvector<double> in(matrix.size(), stream), w(weights.size(), stream),
+    out(expected.size(), stream);
+  rmm::device_uvector<uint64_t> d_labels(labels.size(), stream);
+  update_device(in.data(), matrix.data(), matrix.size(), stream);
+  update_device(w.data(), weights.data(), weights.size(), stream);
+  update_device(d_labels.data(), labels.data(), labels.size(), stream);
+  for (bool weighted : {false, true}) {
+    const auto* weight = weighted ? w.data() : nullptr;
+    const auto bytes = reduce_rows_by_key_workspace_size<double>(stride, rows, cols, keys, weighted);
+    ASSERT_GT(bytes, 7u);
+    rmm::device_uvector<std::byte> scratch(bytes + 1, stream);
+    auto check = [&] {
+      update_host(actual.data(), out.data(), actual.size(), stream);
+      resource::sync_stream(handle);
+      for (std::size_t cell = 0; cell < expected.size(); ++cell) {
+        ASSERT_EQ(std::bit_cast<uint64_t>(actual[cell]), std::bit_cast<uint64_t>(expected[cell]))
+          << "cell " << cell << " weighted " << weighted;
+      }
+    };
+    reduce_rows_by_key(in.data() + 1, stride, d_labels.data(), weight, nullptr,
+                       rows, cols, keys, out.data(), stream.get());
+    check();
+    for (auto supplied : {bytes, std::size_t{1}, bytes}) {
+      const raft::device_span<std::byte> span{scratch.data() + 1, supplied};
+      reduce_rows_by_key_with_workspace(in.data() + 1, stride, d_labels.data(), weight,
+                                        rows, cols, keys, out.data(), stream.get(), span, true);
+      check();
+    }
+  }
+}
+
 TEST(ReduceRowsByKey, FP64C1Q52DenseReplayMatchesCallerWorkspace)
 {
   constexpr int64_t rows = 262144, cols = 1, keys = 768, stride = 3;
