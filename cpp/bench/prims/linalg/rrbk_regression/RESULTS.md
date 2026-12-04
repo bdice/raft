@@ -63,6 +63,8 @@ An FP64 one-column experiment used a vector atomic update with bounded counters 
 
 For FP64 at 1,000 keys and 16 columns, merging the exponent survey with scatter removed a 43.168 µs kernel on mixed-exponent inputs and a 46.944 µs kernel on wide-exponent inputs in Systems. All ten timed input families and shapes matched the rounded-product reference for every experimental arm. The fused version with stream-ordered allocation brought the six broad cases within 10% of R13, but the ordinary weighted uniform median rose from 106.080 µs in the original indexed experiment to 159.968 µs. [Matched controls and six native Systems traces, summarized by kernel and host API](results/gb300-2026-12-03/fp64-c16-r14-r14b-evidence.zip)
 
+Five order-rotated rounds rechecked two unchanged paths that crossed 1.10× in the isolated FP64 sweep. Their pooled ratios fell to 0.65× for the 32-key, 32-column cuML case and 0.98× for the 100-key, 128-column cuVS case. The changed 1,000-key, 16-column FP64 path still took 103.5 µs unweighted and 109.3 µs weighted. Upstream took 65.2 and 67.2 µs. [All 240 fresh samples](results/gb300-2026-12-03/fp64-c16-r14-r14b-evidence.zip)
+
 ### Register-prefetched row gathers
 
 Each kernel consumed a precomputed key-to-row index and accumulated rounded q41 units. Seven versions varied the block size, vector width, lookahead or L2 prefetch. The control used direct loads. The benchmark rotated all eight arms through twenty cold-cache samples on twelve input shapes and compared the entire output after every invocation.
