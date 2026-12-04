@@ -5,6 +5,21 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Eighth full sweep
+
+**751/777 cases met the 10% upstream limit.** The new unweighted one- and four-column FP64 kernel sums three integer limbs and replays values outside its exponent range. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round8-medians.csv) · [All timings](results/gb300-2026-12-03/round8-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round8-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round8-cuml.png) | 512/512 | 0.720× | 1.066× | [Ada and GB10](results/gb300-2026-12-03/round8-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round8-cuvs.png) | 214/240 | 0.746× | 6.031× | [Ada and GB10](results/gb300-2026-12-03/round8-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round8-training.png) | 25/25 | 0.907× | 1.074× | [B100 and H100](results/gb300-2026-12-03/round8-training.png) |
+
+The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 158.0 µs versus 26.2 µs upstream.
+
+<!-- round8-three-limb -->
+The three-limb build reduced time on all eight unweighted FP64 cases it dispatches. At 10,000 uniform keys and four columns, its median fell from 131.1 to 43.2 µs against 22.9 µs upstream. On the four Zipf cases it finished faster than upstream. In a separate frozen-executable run, all 32 combinations of input family, distribution, key count and width matched independently rounded integer-oracle results over ten repetitions. At the same four-column uniform shape, full-mantissa inputs took 46.2 µs and wide-exponent inputs took 889.9 µs. [Input families and numerical checks](results/gb300-2026-12-03/fp64-input-families.csv)
+
 ## Seventh full sweep
 
 **750/777 cases met the 10% upstream limit.** This build selects between two exact four-column FP32 kernels using a sample of the labels. It also uses a fixed row order for the 100- and 128-column key panels. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round7-medians.csv) · [All timings](results/gb300-2026-12-03/round7-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round7-build.zip)
@@ -16,6 +31,9 @@ SPDX-License-Identifier: Apache-2.0
 | [Balanced fits](results/gb300-2026-12-03/round7-training.png) | 25/25 | 0.900× | 1.080× | [B100 and H100](results/gb300-2026-12-03/round7-training.png) |
 
 The largest slowdown was the unweighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 162.2 µs versus 25.2 µs upstream.
+
+<!-- round7-recheck -->
+Four fresh, order-balanced rounds repeated all 36 cases initially above 1.06× upstream. The pooled medians exceeded the 10% limit for 0 of 2 rechecked cuML reductions, 23 of 31 cuVS reductions and 0 of 3 balanced fits. [Per-round medians](results/gb300-2026-12-03/round7-recheck-medians.csv) · [Fresh samples](results/gb300-2026-12-03/round7-recheck-samples.csv.gz)
 
 <!-- round7-direct-checks -->
 The seventh build produced the same fingerprints on the GB300 and Ada for all 752 reductions. The Ada materialized 720 inputs and generated the remaining 32 full-size inputs on demand. The native unit build passed 66 tests. All 752 native reductions matched their sweep fingerprint in five additional byte-for-byte comparisons. The seventh build also reproduced the complete centroid arrays over three fits at all 25 shapes on the GB300. [Numerical checks and exact test source](results/gb300-2026-12-03/round7-direct-checks.zip)
@@ -68,7 +86,7 @@ A separate GB300 verification ran five byte-for-byte comparisons at each of the 
 
 ## Native GB300 full-array accuracy
 
-The checker covered 672 variant and shape pairs with 1,000,000 rows per pair and seed 3208. Every output cell was compared with the exact CPU sum of individually rounded products. The CUDA harness byte-compared all three timed calls with the warm-up before saving one output array for each check. The round-four core covers 512 cuML and 64 cuVS shapes. Each pilot was checked on 16 cuVS shapes for its dtype, with 1,000 or 10,000 keys, 1 or 4 columns, both key distributions and both weighting modes.
+The checker covered 736 variant and shape pairs with 1,000,000 rows per pair and seed 3208. Every output cell was compared with the exact CPU sum of individually rounded products. The CUDA harness byte-compared all three timed calls with the warm-up before saving one output array for each check. The round-four core covers 512 cuML and 64 cuVS shapes. Each pilot was checked on 16 cuVS shapes for its dtype, with 1,000 or 10,000 keys, 1 or 4 columns, both key distributions and both weighting modes.
 
 Scaled error is absolute error divided by machine epsilon times the sum of absolute rounded products. Each case percentile uses nearest rank over finite outputs with positive norm. The p95 and p99 columns show the largest respective case percentiles in each row. Max scaled error and threshold counts cover individual output cells across the listed cases. Pooled percentiles would require per-element records.
 
@@ -84,6 +102,10 @@ Scaled error is absolute error divided by machine epsilon times the sum of absol
 | `round6-planes` | cuvs | FP32 | 16 | 220,000 | 220,000 | 0.1459 | 0.23899 | 0.49722 | 0 / 0 / 0 |
 | `fp-q23-carry-scalar` | cuvs | FP32 | 16 | 220,000 | 169,641 | 0.31524 | 0.47667 | 3.607 | 5 / 0 / 0 |
 | `fp-q23-carry-exact` | cuvs | FP32 | 16 | 220,000 | 220,000 | 0.1459 | 0.23899 | 0.49722 | 0 / 0 / 0 |
+| `dp-c1-vector-limbs` | cuvs | FP64 | 16 | 220,000 | 166,780 | 1.1996 | 1.8505 | 4.1748 | 1,646 / 0 / 0 |
+| `dp-coop-wrap` | cuvs | FP64 | 16 | 220,000 | 217,765 | 0.14577 | 0.23658 | 0.49787 | 0 / 0 / 0 |
+| `fp-cooperative-half` | cuvs | FP32 | 16 | 220,000 | 220,000 | 0.1459 | 0.23899 | 0.49722 | 0 / 0 / 0 |
+| `dp-coop-wide-keys` | cuvs | FP64 | 16 | 220,000 | 220,000 | 0.14577 | 0.23658 | 0.49787 | 0 / 0 / 0 |
 
 All runs in the table had finite outputs and preserved canonical positive zero for empty cells. The separate FP64 input CLI check matched all 32 GB300 fingerprints to Ada and the independent CPU oracle across lattice, full-mantissa, mixed-power and wide-power inputs. It also passed eight legacy invocations and four invalid-option checks.
 The two q18 replay variants share all 16 output fingerprints.
@@ -112,11 +134,15 @@ The fixed modular code matched all 80 public-API oracle cases on both the GB300 
 
 ## Nsight kernel measurements
 
-The archive includes 23 GB300 scenarios with original Nsight Systems and Compute reports and their CSV exports. Times in this section come from instrumented captures. The heatmap gates use independent, unprofiled CUDA-event timings. [Native reports with SHA-256 manifest](results/gb300-2026-12-03/nsight-reports.tar.gz) · [Systems breakdown](results/gb300-2026-12-03/nsight-systems-summary.csv) · [Compute counters](results/gb300-2026-12-03/nsight-compute-summary.csv)
+The archive includes 26 GB300 scenarios with original Nsight Systems and Compute reports and their CSV exports. Times in this section come from instrumented captures. The heatmap gates use independent, unprofiled CUDA-event timings. [Native reports with SHA-256 manifest](results/gb300-2026-12-03/nsight-reports.tar.gz) · [Systems breakdown](results/gb300-2026-12-03/nsight-systems-summary.csv) · [Compute counters](results/gb300-2026-12-03/nsight-compute-summary.csv)
 
 At 10,000 keys and four weighted FP64 columns, upstream launched one scatter kernel. Systems measured 18.08 µs and Compute measured 2.37 TB/s of DRAM traffic on uniform keys. At 64 weighted FP32 columns the third-sweep CSR gather alone took 75.4 µs, with another 65.0 µs across the sort, offset, scan and input-preparation kernels. Compute measured 3.83 TB/s in the gather. The paired unprofiled upstream time at this width is about 74 µs. Improving only the host allocation would leave the gather and sorting work on the GPU.
 
 At 10,000 keys and four weighted FP32 columns, the original four-column bin scatter took 674.3 µs on Zipf labels. Its busiest L2 partition reached 82.0% of peak throughput while the partition average was 2.43% and DRAM traffic was 36.1 GB/s. These counters are consistent with many updates targeting a few hot cells. Compact bins reduced the scatter to 131.5 µs on Zipf. On uniform keys, the compensated four-column prototype took 36.2 µs in its accumulation kernel. The upstream scatter took 13.7 µs in Systems and the paired upstream reduction took about 19 µs end to end.
+
+On 10,000 keys and four weighted FP32 columns, the round-seven hybrid’s uniform capture spent 20.22 µs in scatter and 5.09 µs in initialization.
+
+At 10,000 uniform keys, the 16-column weighted FP32 row-certificate scatter took 87.17 µs. The separate 64-column indexed prototype spent 312.77 µs in its main gather and 1.31 µs in its hot-part gather. Compute captured the hot-part gather.
 
 A separate scatter control used the same million rows, weights, keys and four columns with output storage allocated before timing. On uniform keys, native FP32 vector atomics took 17.06 µs. Integer64 atomics took 35.49 µs with one thread per row and 19.07 µs with one thread per element. On Zipf those three times were 223.90, 797.36 and 174.59 µs. The control includes clearing the output and issuing the scatter. The end-to-end RAFT timings also include any workspace, conversion and deterministic finalization. [All 560 scatter samples, seven operations and exact source](results/gb300-2026-12-03/four-column-atomic-control.zip)
 
@@ -125,6 +151,26 @@ On the GB300, a cooperative kernel that allocated and freed its own scratch on t
 
 <!-- atomic-width -->
 A broader control timed output clearing and scatter across 64 combinations of width, key count, input type, label distribution and weighting. At 10,000 uniform keys and 16 weighted FP32 columns, native four-wide FP32 atomics took 25.25 µs. Unreturned scalar 32-bit and 64-bit integer atomics took 43.65 and 45.71 µs. The full upstream reduction took 27.26 µs. At four columns, the 64-bit integer control took 19.06 µs, leaving a much smaller gap to the native vector control at 19.04 µs. The raw operations exclude workspace allocation, deterministic conversion and replay. [All 5,600 GB300 timings, carry counts, sources and native build](results/gb300-2026-12-03/atomic-width-evidence.zip)
+
+<!-- fp32-vector-certificate -->
+A second FP32 control checked how much work a reproducible four-wide scatter could afford. For 10,000 uniform keys and 16 weighted columns, a flat native float4 scatter and clear took 33.2 µs. Assigning each four-column group of a row to a lane took 42.6 µs. Adding 16 shards and a packed integer range and accuracy check took 51.8 µs before final reduction or replay. [Eight shapes, 480 GB300 samples, Ada controls and exact sources](results/gb300-2026-12-03/fp32-vector-certificate.zip)
+
+## Effect of the allocator on the seventh build
+
+The GB300 ran five builds at 15 shapes, with 20 interleaved measurements per allocator. Each build used the same RAFT call in all three arms. All four deterministic builds produced identical fingerprints across the three allocators at every shape. The private pool was prewarmed to 64 MiB and the same-stream arena reserved 64 MiB. The table excludes setup time, which is recorded in the archive. These supplemental measurements leave the default-allocator gate unchanged.
+
+Median time in µs at one million rows and 10,000 uniform keys, with weights.
+
+| Input | Columns | Upstream default | Seventh default | Private pool | Arena |
+|---|---:|---:|---:|---:|---:|
+| FP32 | 1 | 19.07 | 26.77 | 21.15 | 20.13 |
+| FP32 | 4 | 19.07 | 44.48 | 38.59 | 37.52 |
+| FP32 | 16 | 27.26 | 261.38 | 87.30 | 84.11 |
+| FP64 | 1 | 23.17 | 38.74 | 33.36 | 32.24 |
+| FP64 | 4 | 23.17 | 64.88 | 58.02 | 56.90 |
+| FP64 | 16 | 67.17 | 278.59 | 119.63 | 115.86 |
+
+[4,500 native samples, setup costs, memory high-water marks and build sources](results/gb300-2026-12-03/allocator-sensitivity.zip)
 
 ## Third full sweep, December 3
 
@@ -187,7 +233,7 @@ The shared row-list implementation in commit `cb296de5` met the limit in 18 of 2
 
 Nsight Systems counted 672 short row-list reductions in the 1,000-cluster, 768-feature fit. Their combined GPU time was 43.64 ms, or 25.2% of kernel time. The fused nearest-neighbor kernel accounted for 48.1%. Nsight Compute measured one row-list launch at 69.86 µs, 56 registers per thread, 15.8% achieved warp occupancy and 1.42 TB/s of DRAM traffic. The unprofiled fit and reduction timings determine performance-gate status. [Nsight Systems kernel and API summaries](results/gb300-2026-12-03/nsys.csv) · [Nsight Compute counters and units](results/gb300-2026-12-03/ncu.csv)
 
-The ablation archive contains unprofiled samples and exact source patches for 169 measured kernel variants. Each patch was reapplied to the recorded base commit and its SHA-256 checked against the compiled header. It includes the full 512-case small-key sweep. Across 504 variant, run and shape combinations tested on both devices, independent RTX 1000 Ada fingerprints matched the GB300 warm-up and final output. [Ablation data and source patches](results/gb300-2026-12-03/ablations.zip) · [Paired cross-device fingerprints](results/gb300-2026-12-03/ablation-cross-device.csv)
+The ablation archive contains unprofiled samples and exact source patches for 198 measured kernel variants. Each patch was reapplied to the recorded base commit and its SHA-256 checked against the compiled header. It includes the full 512-case small-key sweep. Across 504 variant, run and shape combinations tested on both devices, independent RTX 1000 Ada fingerprints matched the GB300 warm-up and final output. [Ablation data and source patches](results/gb300-2026-12-03/ablations.zip) · [Paired cross-device fingerprints](results/gb300-2026-12-03/ablation-cross-device.csv)
 
 ## Second full sweep, December 3
 
