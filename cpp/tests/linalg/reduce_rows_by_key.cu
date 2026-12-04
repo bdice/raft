@@ -911,5 +911,88 @@ TEST(ReduceRowsByKeyDryRun, Allocations)
   }
 }
 
+namespace {
+void check_weighted_fp64_extremes(int rows, int keys, bool expect_bucket)
+{
+  constexpr int columns = 4, stride = 7, occupied = 7, same_band = 12;
+  constexpr double largest = std::numeric_limits<double>::max();
+  constexpr double tiny = std::numeric_limits<double>::denorm_min();
+  constexpr double infinity = std::numeric_limits<double>::infinity();
+  constexpr double prior_nan = std::bit_cast<double>(uint64_t{0x7ff8123456789abc});
+  constexpr double canonical_nan = std::bit_cast<double>(uint64_t{0x7ff8000000000000});
+
+  std::vector<double> input(static_cast<size_t>(rows) * stride, prior_nan);
+  for (int r = 0; r < rows; ++r) { std::fill_n(input.begin() + r * stride, columns, 0.0); }
+  std::vector<double> weights(rows, 1.0);
+  std::vector<uint32_t> labels(rows, occupied);
+  auto set = [&](int r, int c, double x, double w) {
+    input[r * stride + c] = x;
+    weights[r] = w;
+  };
+  set(0, 0, -largest, 1.0);
+  set(1, 0, largest, 2.0);
+  set(2, 1, largest, largest);
+  set(3, 1, -largest, largest);
+  set(4, 1, 1.5, 2.0);
+  set(5, 2, tiny, 1.0);
+  set(6, 2, tiny, 0.5);
+  set(7, 3, largest, 2.0);
+  set(8, 3, infinity, 1.0);
+  set(9, 3, -infinity, 1.0);
+  // This key begins in the second exceptional replay half of the same CTA.
+  set(rows - 2, 0, -largest, 1.0);
+  set(rows - 1, 0, largest, 2.0);
+  labels[rows - 2] = same_band;
+  labels[rows - 1] = same_band;
+
+  std::vector<double> initial(static_cast<size_t>(keys) * columns, -0.0);
+  initial[occupied * columns + 1] = 4.0;
+  initial[(keys - 1) * columns] = prior_nan;
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle);
+  rmm::device_uvector<double> device_input(input.size(), stream), device_weights(weights.size(), stream),
+    sums(initial.size(), stream);
+  rmm::device_uvector<uint32_t> device_labels(labels.size(), stream);
+  raft::update_device(device_input.data(), input.data(), input.size(), stream);
+  raft::update_device(device_weights.data(), weights.data(), weights.size(), stream);
+  raft::update_device(device_labels.data(), labels.data(), labels.size(), stream);
+
+  for (bool reset : {false, true}) {
+    SCOPED_TRACE(::testing::Message() << "rows=" << rows << " keys=" << keys << " reset=" << reset);
+    const auto plan = detail::rrbk_fixed_residual::plan_scratch(keys, columns, reset);
+    ASSERT_EQ(plan.bytes > detail::rrbk_fixed_residual::kScratchCap, expect_bucket);
+    detail::rrbk_bucket::plan bucket_plan{};
+    ASSERT_TRUE(detail::rrbk_bucket::make_plan(stride, rows, columns, keys, bucket_plan));
+    ASSERT_FALSE(detail::rrbk_make_priv_plan<double>(int64_t{rows}, int64_t{columns}, int64_t{keys}).ok);
+    raft::update_device(sums.data(), initial.data(), initial.size(), stream);
+    reduce_rows_by_key(device_input.data(), stride, device_labels.data(), device_weights.data(),
+                       static_cast<char*>(nullptr), rows, columns, keys, sums.data(), stream.get(), reset);
+    std::vector<double> actual(initial.size());
+    raft::update_host(actual.data(), sums.data(), actual.size(), stream);
+    resource::sync_stream(handle);
+
+    auto expected = reset ? std::vector<double>(initial.size(), +0.0) : initial;
+    expected[occupied * columns] = largest;
+    expected[occupied * columns + 1] = reset ? 3.0 : 7.0;
+    expected[occupied * columns + 2] = tiny + tiny;
+    expected[occupied * columns + 3] = canonical_nan;
+    std::fill_n(expected.begin() + same_band * columns, columns, +0.0);
+    expected[same_band * columns] = largest;
+    EXPECT_EQ(std::memcmp(actual.data(), expected.data(), expected.size() * sizeof(double)), 0);
+  }
+}
+}  // namespace
+
+TEST(ReduceRowsByKey, WeightedFP64ResidualReplaysExceptionalFiniteProducts)
+{
+  check_weighted_fp64_extremes(12, 512, false);
+}
+
+TEST(ReduceRowsByKey, WeightedFP64BucketsReplayExceptionalFiniteProducts)
+{
+  check_weighted_fp64_extremes(12, 65536, true);
+  check_weighted_fp64_extremes(2050, 65536, true);
+}
+
 }  // end namespace linalg
 }  // end namespace raft

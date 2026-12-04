@@ -81,12 +81,62 @@ __device__ __forceinline__ void add_shifted(digit_t magnitude,
 }
 
 template <class Add>
-__device__ __forceinline__ unsigned add_product(digit_t bits, Add add)
+__device__ __forceinline__ unsigned add_product(digit_t bits, Add add, int offset = 0)
 {
   const int exponent = exponent_of(bits);
   if (exponent == 2047) { return nonfinite_flag(bits); }
   const auto mantissa = (bits & kFraction) | (exponent == 0 ? 0 : digit_t{1} << 52);
-  add_shifted(mantissa, exponent == 0 ? 0 : exponent - 1, (bits & kSign) != 0, add);
+  add_shifted(mantissa, offset + (exponent == 0 ? 0 : exponent - 1),
+              (bits & kSign) != 0, add);
+  return 0;
+}
+
+// Largest finite product occupies bit 4195 in units of 2^-2148. Leave
+// another 22 bits for the maximum admitted number of rows.
+constexpr int kProductBins = 106;
+constexpr int kProductOrigin = -1074;
+static_assert(kProductBins * kDigitBits > 4196 + 22);
+
+__device__ __forceinline__ bool needs_exact_product(double value, double weight, double product)
+{
+  const auto p = bits_of(product) & ~kSign;
+  if (p >= (digit_t{1} << 52) && p != kInfinity) { return false; }
+  const auto v = bits_of(value) & ~kSign;
+  const auto w = bits_of(weight) & ~kSign;
+  return v != 0 && v < kInfinity && w != 0 && w < kInfinity;
+}
+
+// The bucket path normally only needs one FMA. Exponents cheaply reject
+// ordinary products before investigating possible overflow or subnormals.
+__device__ __forceinline__ bool maybe_exact_product(double value, double weight)
+{
+  const auto v = bits_of(value) & ~kSign;
+  const auto w = bits_of(weight) & ~kSign;
+  if (v == 0 || v >= kInfinity || w == 0 || w >= kInfinity) { return false; }
+  const auto a = exponent_of(v), b = exponent_of(w);
+  return (a == 0 || b == 0 || a + b <= 1024 || a + b >= 3068) &&
+         needs_exact_product(value, weight, __dmul_rn(value, weight));
+}
+
+template <class Add>
+__device__ __forceinline__ unsigned add_weighted_product(double value, double weight, Add add)
+{
+  const double product = __dmul_rn(value, weight);
+  if (!needs_exact_product(value, weight, product)) {
+    // Keeping ordinary rounded terms here makes replay agree with the fast
+    // path even when arithmetic scheduling changes the residual flag.
+    return add_product(bits_of(product), add, -kProductOrigin);
+  }
+  const auto a = bits_of(value), b = bits_of(weight);
+  const int ea = exponent_of(a), eb = exponent_of(b);
+  const auto ma = (a & kFraction) | (ea == 0 ? 0 : digit_t{1} << 52);
+  const auto mb = (b & kFraction) | (eb == 0 ? 0 : digit_t{1} << 52);
+  const int offset = (ea == 0 ? 0 : ea - 1) + (eb == 0 ? 0 : eb - 1);
+  const bool negative = ((a ^ b) & kSign) != 0;
+  // The halves have disjoint bits. Their combined contribution to any
+  // base-2^40 digit remains at most 2^40-1, counting both atomics.
+  add_shifted(ma * mb, offset, negative, add);
+  add_shifted(__umul64hi(ma, mb), offset + 64, negative, add);
   return 0;
 }
 
@@ -140,6 +190,30 @@ __device__ __forceinline__ double round_bins(digit_t* digits, int origin)
   const digit_t sign = negative ? kSign : 0;
   int highest_local = top * kDigitBits + 63 - __clzll(digits[top]);
   int highest = origin + highest_local;
+  if (origin < 0) {
+    // Round once from the exact product lattice. The normal guard/sticky
+    // bits are also required when a value is close to the subnormal grid.
+    const int cut = max(-origin, highest_local - 52);
+    const int width = highest_local - cut + 1;
+    auto significand = width <= 0 ? digit_t{0} : extract_bits(digits, cut, width);
+    const int guard = cut - 1;
+    const int limb = guard / kDigitBits;
+    const int bit = guard % kDigitBits;
+    const auto guard_digit = digits[limb];
+    if (((guard_digit >> bit) & 1u) != 0) {
+      bool sticky = (guard_digit & ((digit_t{1} << bit) - 1)) != 0;
+      for (int i = 0; i < limb && !sticky; ++i) { sticky = digits[i] != 0; }
+      if (sticky || (significand & 1u) != 0) { ++significand; }
+    }
+    if (highest < 52) { return value_of(sign | significand); }
+    if (significand == (digit_t{1} << 53)) {
+      significand >>= 1;
+      ++highest;
+    }
+    const int exponent = highest - 51;
+    if (exponent >= 2047) { return value_of(sign | kInfinity); }
+    return value_of(sign | (static_cast<digit_t>(exponent) << 52) | (significand & kFraction));
+  }
   if (highest < 52) {
     // The minimum input unit is already one binary64 subnormal. There is no discarded bit.
     return value_of(sign | (extract_bits(digits, 0, highest_local + 1) << origin));
@@ -318,8 +392,15 @@ RAFT_KERNEL accumulate(const double* matrix,
     if (col == 0) { exact::mark_seen(seen, key); }
   }
   const unsigned cell = key * Columns + col;
-  const double product = exact::rounded_product(matrix, lda, row, col, weights);
+  const double value = matrix[static_cast<int64_t>(row) * lda + col];
+  const double weight = weights == nullptr ? 1.0 : static_cast<double>(weights[row]);
+  const double product = weights == nullptr ? value : __dmul_rn(value, weight);
   const auto product_magnitude = exact::magnitude(product);
+  if (product_magnitude < (digit_t{1} << 52) && weights != nullptr &&
+      exact::needs_exact_product(value, weight, product)) {
+    exact::mark_fallback(fallback, cell);
+    return;
+  }
   if (product_magnitude == 0) { return; }
   if (product_magnitude >= exact::kInfinity) {
     exact::mark_fallback(fallback, cell);
@@ -380,17 +461,21 @@ __device__ __forceinline__ void commit(double* output, double result, unsigned s
   }
 }
 
-template <bool ReuseOutput>
+template <bool ReuseOutput, int Bins, int Origin>
 static __device__ __noinline__ void finish_exact(double* output, digit_t* digits, unsigned special)
 {
-  const auto value = special == 0 ? exact::round_bins<exact::kFullBins>(digits, 0) : 0.0;
+  const auto value = special == 0 ? exact::round_bins<Bins>(digits, Origin) : 0.0;
   commit<ReuseOutput>(output, value, special);
 }
 
 // A flagged cell is ignored by the fast finish and recomputed from every
 // rounded product. Other cells are never recomputed. Only bands with flags
 // rescan input, and all extra digits are shared rather than global scratch.
-template <bool ReuseOutput, int Columns, typename KeyIt, typename Weight>
+constexpr int kWeightedFinishCells = kFinishCells;
+constexpr int kWeightedReplayCells = 32;
+static_assert(kWeightedFinishCells % kWeightedReplayCells == 0);
+
+template <bool ReuseOutput, int Columns, bool Weighted, bool ReplayOnly, typename KeyIt, typename Weight>
 RAFT_KERNEL finish(const double* matrix,
                    int64_t lda,
                    KeyIt keys,
@@ -403,45 +488,65 @@ RAFT_KERNEL finish(const double* matrix,
                    const unsigned* fallback,
                    double* output)
 {
-  constexpr int kBandKeys = kFinishCells / Columns;
+  constexpr int Cells = Weighted ? kWeightedFinishCells : kFinishCells;
+  constexpr int ReplayCells = Weighted ? kWeightedReplayCells : Cells;
+  constexpr int Bins = Weighted ? exact::kProductBins : exact::kFullBins;
+  constexpr int Origin = Weighted ? exact::kProductOrigin : 0;
+  constexpr int kBandKeys = Cells / Columns;
   const int base_key = blockIdx.x * kBandKeys;
   const int local = threadIdx.x;
   const int cell = base_key * Columns + local;
   bool needs_recompute = false;
-  __shared__ unsigned flagged[kFinishCells];
-  __shared__ unsigned special[kFinishCells];
-  __shared__ digit_t digits[kFinishCells][exact::kFullBins];
-  if (local < kFinishCells) {
+  __shared__ unsigned flagged[Cells];
+  __shared__ unsigned special[ReplayCells];
+  __shared__ digit_t digits[ReplayCells][Bins];
+  if (local < Cells) {
     const bool in_range = cell < key_count * Columns;
     needs_recompute = in_range && exact::marked(fallback, cell);
     flagged[local] = needs_recompute;
-    if (in_range && !needs_recompute && (ReuseOutput || exact::marked(seen, cell / Columns))) {
-      commit<ReuseOutput>(output + cell, round_once(high[cell], residuals[cell]), 0);
+    if constexpr (!ReplayOnly) {
+      if (in_range && !needs_recompute && (ReuseOutput || exact::marked(seen, cell / Columns))) {
+        commit<ReuseOutput>(output + cell, round_once(high[cell], residuals[cell]), 0);
+      }
     }
   }
   if (!__syncthreads_or(needs_recompute)) { return; }
-  if (local < kFinishCells) { special[local] = 0; }
-  for (int slot = local; slot < kFinishCells * exact::kFullBins; slot += kFinishThreads) {
-    digits[slot / exact::kFullBins][slot % exact::kFullBins] = 0;
-  }
-  __syncthreads();
-  for (int row = local; row < rows; row += kFinishThreads) {
-    const auto relative_key = static_cast<unsigned>(keys[row]) - base_key;
-    if (relative_key >= kBandKeys) { continue; }
-#pragma unroll
-    for (int col = 0; col < Columns; ++col) {
-      const int target = relative_key * Columns + col;
-      if (flagged[target] == 0) { continue; }
-      const auto product = exact::rounded_product(matrix, lda, row, col, weights);
-      const auto nonfinite = exact::add_product(exact::bits_of(product), [&](int index, digit_t term) {
-        atomicAdd(&digits[target][index], term);
-      });
-      if (nonfinite != 0) { atomicOr(special + target, nonfinite); }
+  // Keep the ordinary 64-cell CTA and original shared-memory footprint.
+  // Only exceptional weighted bands can require a second input pass.
+  for (int offset = 0; offset < Cells; offset += ReplayCells) {
+    const bool replay_this_cell = local < ReplayCells && flagged[offset + local];
+    if constexpr (Weighted) {
+      if (!__syncthreads_or(replay_this_cell)) { continue; }
     }
-  }
-  __syncthreads();
-  if (needs_recompute) {
-    finish_exact<ReuseOutput>(output + cell, digits[local], special[local]);
+    const int replay_key = base_key + offset / Columns;
+    if (local < ReplayCells) { special[local] = 0; }
+    for (int slot = local; slot < ReplayCells * Bins; slot += kFinishThreads) {
+      digits[slot / Bins][slot % Bins] = 0;
+    }
+    __syncthreads();
+    for (int row = local; row < rows; row += kFinishThreads) {
+      const auto relative_key = static_cast<unsigned>(keys[row]) - replay_key;
+      if (relative_key >= (ReplayCells / Columns)) { continue; }
+  #pragma unroll
+      for (int col = 0; col < Columns; ++col) {
+        const int target = relative_key * Columns + col;
+        if (flagged[offset + target] == 0) { continue; }
+        const double value = matrix[static_cast<int64_t>(row) * lda + col];
+        auto add = [&](int index, digit_t term) { atomicAdd(&digits[target][index], term); };
+        unsigned nonfinite;
+        if constexpr (Weighted) {
+          nonfinite = exact::add_weighted_product(value, static_cast<double>(weights[row]), add);
+        } else {
+          nonfinite = exact::add_product(exact::bits_of(value), add);
+        }
+        if (nonfinite != 0) { atomicOr(special + target, nonfinite); }
+      }
+    }
+    __syncthreads();
+    if (replay_this_cell) {
+      finish_exact<ReuseOutput, Bins, Origin>(output + cell + offset, digits[local], special[local]);
+    }
+    if constexpr (Weighted) { __syncthreads(); }
   }
 }
 
@@ -481,16 +586,20 @@ bool try_reduce(const double* matrix,
 
   auto launch = [&]<bool ReuseOutput, int Columns>() {
     constexpr int kBlock = 256;
-    constexpr int kBandKeys = kFinishCells / Columns;
     const auto grid = static_cast<unsigned>((rows * Columns + kBlock - 1) / kBlock);
-    const auto bands = static_cast<unsigned>((keys + kBandKeys - 1) / kBandKeys);
     accumulate<ReuseOutput, Columns><<<grid, kBlock, 0, stream>>>(
       matrix, lda, input_keys, weights, static_cast<int>(rows), term_limit, high, residuals, seen,
       fallback);
     RAFT_CUDA_TRY(cudaPeekAtLastError());
-    finish<ReuseOutput, Columns><<<bands, kFinishThreads, 0, stream>>>(
-      matrix, lda, input_keys, weights, static_cast<int>(rows), static_cast<int>(keys), high,
-      residuals, seen, fallback, output);
+    auto finish_launch = [&]<bool Weighted>() {
+      constexpr int kBandKeys = (Weighted ? kWeightedFinishCells : kFinishCells) / Columns;
+      const auto bands = static_cast<unsigned>((keys + kBandKeys - 1) / kBandKeys);
+      finish<ReuseOutput, Columns, Weighted, false><<<bands, kFinishThreads, 0, stream>>>(
+        matrix, lda, input_keys, weights, static_cast<int>(rows), static_cast<int>(keys), high,
+        residuals, seen, fallback, output);
+    };
+    if (weights != nullptr) { finish_launch.template operator()<true>(); }
+    else { finish_launch.template operator()<false>(); }
     RAFT_CUDA_TRY(cudaPeekAtLastError());
   };
   if (reset_sums) {
