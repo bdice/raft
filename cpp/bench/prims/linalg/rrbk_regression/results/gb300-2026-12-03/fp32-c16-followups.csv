@@ -1,0 +1,177 @@
+run,variant,label,keys,distribution,weighting,selected,upstream_us,candidate_us,time_over_upstream,fingerprint
+full10a,round10-workspace,Tenth build,1000,uniform,unweighted,True,35.440002,83.903998,2.3674941666199683,bc549fa11fe7a1da
+full10a,round10-workspace,Tenth build,1000,uniform,weighted,True,35.456002,87.2800015,2.461642502727747,b148fcc4bd8ed397
+full10a,round10-workspace,Tenth build,1000,zipf,unweighted,True,371.327996,307.7279925,0.8287228429175592,503787cd5535d724
+full10a,round10-workspace,Tenth build,1000,zipf,weighted,True,371.631995,312.4799875,0.8408317682658082,ea9a44f4ada5b7a2
+full10a,round10-workspace,Tenth build,10000,uniform,unweighted,True,26.2240005,150.288001,5.730933424898311,12cddfdc5028d809
+full10a,round10-workspace,Tenth build,10000,uniform,weighted,True,28.096001,135.9520035,4.838838221140438,40a38295e594f395
+full10a,round10-workspace,Tenth build,10000,zipf,unweighted,True,288.1760005,305.232003,1.0591860615401942,52523d0c291eb9cf
+full10a,round10-workspace,Tenth build,10000,zipf,weighted,True,288.383991,309.504002,1.0732357261814858,6b9f938e76eb1516
+sixteen23,fp-wide-list-striped,Striped integer sums,1000,uniform,unweighted,True,35.456002,143.711999,4.053248840633526,bc549fa11fe7a1da
+sixteen23,fp-wide-list-striped,Striped integer sums,1000,uniform,weighted,True,35.456002,160.15999749999997,4.517147689127499,b148fcc4bd8ed397
+sixteen23,fp-wide-list-striped,Striped integer sums,1000,zipf,unweighted,True,370.976001,177.51999949999998,0.4785215189701718,503787cd5535d724
+sixteen23,fp-wide-list-striped,Striped integer sums,1000,zipf,weighted,True,371.327996,211.599998,0.5698466053714948,ea9a44f4ada5b7a2
+sixteen23,fp-wide-list-striped,Striped integer sums,10000,uniform,unweighted,True,25.184,147.51999849999999,5.857687361022871,12cddfdc5028d809
+sixteen23,fp-wide-list-striped,Striped integer sums,10000,uniform,weighted,True,27.232001,148.88000449999998,5.467097496801649,40a38295e594f395
+sixteen23,fp-wide-list-striped,Striped integer sums,10000,zipf,unweighted,True,287.40799400000003,178.4160065,0.6207760752124382,52523d0c291eb9cf
+sixteen23,fp-wide-list-striped,Striped integer sums,10000,zipf,weighted,True,287.39198999999996,148.72000350000002,0.5174813797002485,6b9f938e76eb1516
+sixteen24,fp-packed32-sort-pilot,Packed sort and gather,1000,uniform,unweighted,True,35.456002,246.68800099999999,6.9575808631779745,bc549fa11fe7a1da
+sixteen24,fp-packed32-sort-pilot,Packed sort and gather,1000,uniform,weighted,True,35.456002,243.2640045,6.861010570227292,b148fcc4bd8ed397
+sixteen24,fp-packed32-sort-pilot,Packed sort and gather,1000,zipf,unweighted,True,370.639995,256.4800085,0.691992261925214,503787cd5535d724
+sixteen24,fp-packed32-sort-pilot,Packed sort and gather,1000,zipf,weighted,True,371.327996,323.968008,0.8724578041242008,ea9a44f4ada5b7a2
+sixteen24,fp-packed32-sort-pilot,Packed sort and gather,10000,uniform,unweighted,True,25.728,272.6559935,10.597636563277364,12cddfdc5028d809
+sixteen24,fp-packed32-sort-pilot,Packed sort and gather,10000,uniform,weighted,True,27.264001,311.82399399999997,11.437205933201072,40a38295e594f395
+sixteen24,fp-packed32-sort-pilot,Packed sort and gather,10000,zipf,unweighted,True,288.1919895,331.151992,1.1490673025802476,52523d0c291eb9cf
+sixteen24,fp-packed32-sort-pilot,Packed sort and gather,10000,zipf,weighted,True,288.383991,283.67999199999997,0.9836884184046124,6b9f938e76eb1516
+sixteen25,fp-wide-list-f64-q35-v4,Sharded FP64 fixed point,1000,uniform,unweighted,True,35.5199985,168.4639975,4.742792922696774,bc549fa11fe7a1da
+sixteen25,fp-wide-list-f64-q35-v4,Sharded FP64 fixed point,1000,uniform,weighted,True,35.456002,148.912005,4.199909651404013,b148fcc4bd8ed397
+sixteen25,fp-wide-list-f64-q35-v4,Sharded FP64 fixed point,1000,zipf,unweighted,True,371.615991,478.064001,1.2864462579060545,503787cd5535d724
+sixteen25,fp-wide-list-f64-q35-v4,Sharded FP64 fixed point,1000,zipf,weighted,True,371.344,695.743978,1.8735834643888147,ea9a44f4ada5b7a2
+sixteen25,fp-wide-list-f64-q35-v4,Sharded FP64 fixed point,10000,uniform,unweighted,True,25.7600005,127.40799799999999,4.9459625592786765,12cddfdc5028d809
+sixteen25,fp-wide-list-f64-q35-v4,Sharded FP64 fixed point,10000,uniform,weighted,True,28.144,165.0720015,5.865264408044344,40a38295e594f395
+sixteen25,fp-wide-list-f64-q35-v4,Sharded FP64 fixed point,10000,zipf,unweighted,True,288.383991,392.51199399999996,1.3610741450623727,52523d0c291eb9cf
+sixteen25,fp-wide-list-f64-q35-v4,Sharded FP64 fixed point,10000,zipf,weighted,True,288.383991,381.79199400000005,1.323901485224955,6b9f938e76eb1516
+sixteen26,fp-dsm-word-16x512,Distributed shared memory,1000,uniform,unweighted,True,35.471999999999994,449.855998,12.682002649977449,bc549fa11fe7a1da
+sixteen26,fp-dsm-word-16x512,Distributed shared memory,1000,uniform,weighted,True,36.448002,443.02399449999996,12.154959673784036,b148fcc4bd8ed397
+sixteen26,fp-dsm-word-16x512,Distributed shared memory,1000,zipf,unweighted,True,371.05600549999997,565.1199815,1.5230045414262943,503787cd5535d724
+sixteen26,fp-dsm-word-16x512,Distributed shared memory,1000,zipf,weighted,True,371.7119995,591.296017,1.5907369624746268,ea9a44f4ada5b7a2
+sixteen26,fp-dsm-word-16x512,Distributed shared memory,10000,uniform,unweighted,True,26.703999000000003,495.0399995,18.5380474100527,12cddfdc5028d809
+sixteen26,fp-dsm-word-16x512,Distributed shared memory,10000,uniform,weighted,True,27.232001,466.4160015,17.127496488414494,40a38295e594f395
+sixteen26,fp-dsm-word-16x512,Distributed shared memory,10000,zipf,unweighted,True,287.36001300000004,628.288001,2.1864141584653947,52523d0c291eb9cf
+sixteen26,fp-dsm-word-16x512,Distributed shared memory,10000,zipf,weighted,True,287.36001300000004,610.4480025,2.1243317611486883,6b9f938e76eb1516
+sixteen27,fp-wide-hotdir-scalar,Sampled hot keys · scalar,1000,uniform,unweighted,True,35.471999999999994,85.951999,2.4230942433468656,bc549fa11fe7a1da
+sixteen27,fp-wide-hotdir-scalar,Sampled hot keys · scalar,1000,uniform,weighted,True,35.456002,92.3520025,2.604693064378776,b148fcc4bd8ed397
+sixteen27,fp-wide-hotdir-scalar,Sampled hot keys · scalar,1000,zipf,unweighted,True,371.327996,112.92800299999999,0.3041192805726396,503787cd5535d724
+sixteen27,fp-wide-hotdir-scalar,Sampled hot keys · scalar,1000,zipf,weighted,True,371.327996,121.055998,0.3260082711350426,ea9a44f4ada5b7a2
+sixteen27,fp-wide-hotdir-scalar,Sampled hot keys · scalar,10000,uniform,unweighted,True,27.1840005,152.91199799999998,5.625073395654182,12cddfdc5028d809
+sixteen27,fp-wide-hotdir-scalar,Sampled hot keys · scalar,10000,uniform,weighted,True,27.440000500000004,155.4080025,5.663556839220902,40a38295e594f395
+sixteen27,fp-wide-hotdir-scalar,Sampled hot keys · scalar,10000,zipf,unweighted,True,288.672,217.935994,0.7549606265935039,52523d0c291eb9cf
+sixteen27,fp-wide-hotdir-scalar,Sampled hot keys · scalar,10000,zipf,weighted,True,289.407998,252.3360105,0.8719040670741932,6b9f938e76eb1516
+sixteen27,fp-wide-hotdir-v4,Sampled hot keys · vector,1000,uniform,unweighted,True,35.471999999999994,159.744002,4.503383006314841,bc549fa11fe7a1da
+sixteen27,fp-wide-hotdir-v4,Sampled hot keys · vector,1000,uniform,weighted,True,35.456002,164.91199999999998,4.651173022835456,b148fcc4bd8ed397
+sixteen27,fp-wide-hotdir-v4,Sampled hot keys · vector,1000,zipf,unweighted,True,371.327996,398.3199895,1.0726904348467172,503787cd5535d724
+sixteen27,fp-wide-hotdir-v4,Sampled hot keys · vector,1000,zipf,weighted,True,371.327996,422.36798999999996,1.1374525878732826,ea9a44f4ada5b7a2
+sixteen27,fp-wide-hotdir-v4,Sampled hot keys · vector,10000,uniform,unweighted,True,27.1840005,149.168,5.487345396421693,12cddfdc5028d809
+sixteen27,fp-wide-hotdir-v4,Sampled hot keys · vector,10000,uniform,weighted,True,27.440000500000004,164.928004,6.010495663074058,40a38295e594f395
+sixteen27,fp-wide-hotdir-v4,Sampled hot keys · vector,10000,zipf,unweighted,True,288.672,625.5680025,2.1670546589208515,52523d0c291eb9cf
+sixteen27,fp-wide-hotdir-v4,Sampled hot keys · vector,10000,zipf,weighted,True,289.407998,624.9600055,2.1594427583856888,6b9f938e76eb1516
+sixteen28,fp-c16-common-scalar-key,Common bin · key-major,1000,uniform,unweighted,True,36.0319985,75.8560005,2.105239888373108,bc549fa11fe7a1da
+sixteen28,fp-c16-common-scalar-key,Common bin · key-major,1000,uniform,weighted,True,35.456002,80.927998,2.282490789570691,b148fcc4bd8ed397
+sixteen28,fp-c16-common-scalar-key,Common bin · key-major,1000,zipf,unweighted,True,371.4240045,308.160007,0.829671758600621,503787cd5535d724
+sixteen28,fp-c16-common-scalar-key,Common bin · key-major,1000,zipf,weighted,True,371.327996,312.416002,0.8413478255488175,ea9a44f4ada5b7a2
+sixteen28,fp-c16-common-scalar-key,Common bin · key-major,10000,uniform,unweighted,True,26.511999499999998,137.8719955,5.200362028522217,12cddfdc5028d809
+sixteen28,fp-c16-common-scalar-key,Common bin · key-major,10000,uniform,weighted,True,27.5520005,127.40799799999999,4.62427394337482,40a38295e594f395
+sixteen28,fp-c16-common-scalar-key,Common bin · key-major,10000,zipf,unweighted,True,288.3999945,291.2800015,1.009986154836768,52523d0c291eb9cf
+sixteen28,fp-c16-common-scalar-key,Common bin · key-major,10000,zipf,weighted,True,288.383991,331.999987,1.1512427782442334,6b9f938e76eb1516
+sixteen28,fp-c16-common-scalar-plane,Common bin · bin-major,1000,uniform,unweighted,True,36.0319985,76.59200200000001,2.1256662185973396,bc549fa11fe7a1da
+sixteen28,fp-c16-common-scalar-plane,Common bin · bin-major,1000,uniform,weighted,True,35.456002,79.967998,2.2554149788236137,b148fcc4bd8ed397
+sixteen28,fp-c16-common-scalar-plane,Common bin · bin-major,1000,zipf,unweighted,True,371.4240045,491.311997,1.3227793331811972,503787cd5535d724
+sixteen28,fp-c16-common-scalar-plane,Common bin · bin-major,1000,zipf,weighted,True,371.327996,442.287996,1.191097899335336,ea9a44f4ada5b7a2
+sixteen28,fp-c16-common-scalar-plane,Common bin · bin-major,10000,uniform,unweighted,True,26.511999499999998,113.584001,4.284248760641384,12cddfdc5028d809
+sixteen28,fp-c16-common-scalar-plane,Common bin · bin-major,10000,uniform,weighted,True,27.5520005,137.0400045,4.973867668883064,40a38295e594f395
+sixteen28,fp-c16-common-scalar-plane,Common bin · bin-major,10000,zipf,unweighted,True,288.3999945,484.8960045,1.6813315317174877,52523d0c291eb9cf
+sixteen28,fp-c16-common-scalar-plane,Common bin · bin-major,10000,zipf,weighted,True,288.383991,506.6399875,1.7568242458368644,6b9f938e76eb1516
+sixteen28,fp-c16-common-vec-plane,Common bin · vector,1000,uniform,unweighted,True,36.0319985,147.808,4.102131609491491,bc549fa11fe7a1da
+sixteen28,fp-c16-common-vec-plane,Common bin · vector,1000,uniform,weighted,True,35.456002,184.096001,5.192238002468525,b148fcc4bd8ed397
+sixteen28,fp-c16-common-vec-plane,Common bin · vector,1000,zipf,unweighted,True,371.4240045,2237.1519805,6.0231755443797645,503787cd5535d724
+sixteen28,fp-c16-common-vec-plane,Common bin · vector,1000,zipf,weighted,True,371.327996,2050.4480599999997,5.521932313447219,ea9a44f4ada5b7a2
+sixteen28,fp-c16-common-vec-plane,Common bin · vector,10000,uniform,unweighted,True,26.511999499999998,144.896001,5.465298873440308,12cddfdc5028d809
+sixteen28,fp-c16-common-vec-plane,Common bin · vector,10000,uniform,weighted,True,27.5520005,134.7839985,4.891985919497933,40a38295e594f395
+sixteen28,fp-c16-common-vec-plane,Common bin · vector,10000,zipf,unweighted,True,288.3999945,1966.176033,6.817531451097167,52523d0c291eb9cf
+sixteen28,fp-c16-common-vec-plane,Common bin · vector,10000,zipf,weighted,True,288.383991,1986.8800045,6.889702849351302,6b9f938e76eb1516
+sixteen29,fp-counted-digits16,Counted FP32 digits,1000,uniform,unweighted,False,35.456002,83.88799800000001,2.3659745393741805,bc549fa11fe7a1da
+sixteen29,fp-counted-digits16,Counted FP32 digits,1000,uniform,weighted,False,35.456002,87.184001,2.4589349075510545,b148fcc4bd8ed397
+sixteen29,fp-counted-digits16,Counted FP32 digits,1000,zipf,unweighted,False,371.327996,307.56799850000004,0.8282919731697258,503787cd5535d724
+sixteen29,fp-counted-digits16,Counted FP32 digits,1000,zipf,weighted,False,371.344,314.592004,0.8471713667111895,ea9a44f4ada5b7a2
+sixteen29,fp-counted-digits16,Counted FP32 digits,10000,uniform,unweighted,True,27.152,150.8159935,5.554507715822038,12cddfdc5028d809
+sixteen29,fp-counted-digits16,Counted FP32 digits,10000,uniform,weighted,True,27.872,128.6880005,4.617106791762342,40a38295e594f395
+sixteen29,fp-counted-digits16,Counted FP32 digits,10000,zipf,unweighted,True,288.383991,2139.0719415,7.417443437420214,52523d0c291eb9cf
+sixteen29,fp-counted-digits16,Counted FP32 digits,10000,zipf,weighted,True,288.415998,2131.583929,7.390657743611018,6b9f938e76eb1516
+sixteen30,fp32-c16-adaptive-pages-fixed,Row directory · fixed q42,1000,uniform,unweighted,False,,,,
+sixteen30,fp32-c16-adaptive-pages-fixed,Row directory · fixed q42,1000,uniform,weighted,False,,,,
+sixteen30,fp32-c16-adaptive-pages-fixed,Row directory · fixed q42,1000,zipf,unweighted,False,,,,
+sixteen30,fp32-c16-adaptive-pages-fixed,Row directory · fixed q42,1000,zipf,weighted,False,,,,
+sixteen30,fp32-c16-adaptive-pages-fixed,Row directory · fixed q42,10000,uniform,unweighted,True,27.008000000000003,95.48799650000001,3.5355448941054504,12cddfdc5028d809
+sixteen30,fp32-c16-adaptive-pages-fixed,Row directory · fixed q42,10000,uniform,weighted,True,27.791998999999997,161.072001,5.795624884701529,40a38295e594f395
+sixteen30,fp32-c16-adaptive-pages-fixed,Row directory · fixed q42,10000,zipf,unweighted,True,288.383991,12254.320144500001,42.49306662969375,52523d0c291eb9cf
+sixteen30,fp32-c16-adaptive-pages-fixed,Row directory · fixed q42,10000,zipf,weighted,True,289.2480045,19643.2476045,67.91143689463206,6b9f938e76eb1516
+sixteen30,fp32-c16-adaptive-pages,Row directory · adaptive digits,1000,uniform,unweighted,False,,,,
+sixteen30,fp32-c16-adaptive-pages,Row directory · adaptive digits,1000,uniform,weighted,False,,,,
+sixteen30,fp32-c16-adaptive-pages,Row directory · adaptive digits,1000,zipf,unweighted,False,,,,
+sixteen30,fp32-c16-adaptive-pages,Row directory · adaptive digits,1000,zipf,weighted,False,,,,
+sixteen30,fp32-c16-adaptive-pages,Row directory · adaptive digits,10000,uniform,unweighted,True,27.008000000000003,102.7199995,3.80331751703199,12cddfdc5028d809
+sixteen30,fp32-c16-adaptive-pages,Row directory · adaptive digits,10000,uniform,weighted,True,27.791998999999997,149.5679985,5.381692713071845,40a38295e594f395
+sixteen30,fp32-c16-adaptive-pages,Row directory · adaptive digits,10000,zipf,unweighted,True,288.383991,12747.071743,44.20173151359155,52523d0c291eb9cf
+sixteen30,fp32-c16-adaptive-pages,Row directory · adaptive digits,10000,zipf,weighted,True,289.2480045,20374.3362425,70.43898635608393,6b9f938e76eb1516
+sixteen31,fp-counted-q23,Counted 32-bit fixed point,1000,uniform,unweighted,False,35.456002,83.871998,2.365523275861729,bc549fa11fe7a1da
+sixteen31,fp-counted-q23,Counted 32-bit fixed point,1000,uniform,weighted,False,35.456002,88.32000199999999,2.4909746451390653,b148fcc4bd8ed397
+sixteen31,fp-counted-q23,Counted 32-bit fixed point,1000,zipf,unweighted,False,371.327996,308.2399965,0.8301016885890824,503787cd5535d724
+sixteen31,fp-counted-q23,Counted 32-bit fixed point,1000,zipf,weighted,False,371.61600599999997,313.43999499999995,0.8434512774996026,ea9a44f4ada5b7a2
+sixteen31,fp-counted-q23,Counted 32-bit fixed point,10000,uniform,unweighted,True,26.192,135.119997,5.158827008246793,12cddfdc5028d809
+sixteen31,fp-counted-q23,Counted 32-bit fixed point,10000,uniform,weighted,True,27.839999499999998,174.12800349999998,6.254597939198957,40a38295e594f395
+sixteen31,fp-counted-q23,Counted 32-bit fixed point,10000,zipf,unweighted,True,288.383991,283.64799949999997,0.9835774812479101,52523d0c291eb9cf
+sixteen31,fp-counted-q23,Counted 32-bit fixed point,10000,zipf,weighted,True,289.1360075,286.4799945,0.9908139666762189,6b9f938e76eb1516
+sixteen32,fp-bounded-gather-8,Bounded directory · 8 groups,1000,uniform,unweighted,True,35.456002,188.832,5.325811973950137,bc549fa11fe7a1da
+sixteen32,fp-bounded-gather-8,Bounded directory · 8 groups,1000,uniform,weighted,True,36.2560005,564.6400155,15.573698359255044,b148fcc4bd8ed397
+sixteen32,fp-bounded-gather-8,Bounded directory · 8 groups,1000,zipf,unweighted,True,371.327996,413.21600950000004,1.112805966561164,503787cd5535d724
+sixteen32,fp-bounded-gather-8,Bounded directory · 8 groups,1000,zipf,weighted,True,371.327996,929.376006,2.5028438900685526,ea9a44f4ada5b7a2
+sixteen32,fp-bounded-gather-8,Bounded directory · 8 groups,10000,uniform,unweighted,True,26.991999500000002,166.7040065,6.176052518821363,12cddfdc5028d809
+sixteen32,fp-bounded-gather-8,Bounded directory · 8 groups,10000,uniform,weighted,True,27.248001000000002,245.93599899999998,9.025836390713579,40a38295e594f395
+sixteen32,fp-bounded-gather-8,Bounded directory · 8 groups,10000,zipf,unweighted,True,288.415998,375.615999,1.3023410684729075,52523d0c291eb9cf
+sixteen32,fp-bounded-gather-8,Bounded directory · 8 groups,10000,zipf,weighted,True,289.12000350000005,444.2399885,1.5365245680761066,6b9f938e76eb1516
+sixteen32,fp-bounded-gather-32,Bounded directory · 32 groups,1000,uniform,unweighted,True,35.456002,155.295998,4.379963595444292,bc549fa11fe7a1da
+sixteen32,fp-bounded-gather-32,Bounded directory · 32 groups,1000,uniform,weighted,True,36.2560005,596.5439980000001,16.453662559939563,b148fcc4bd8ed397
+sixteen32,fp-bounded-gather-32,Bounded directory · 32 groups,1000,zipf,unweighted,True,371.327996,427.4400025,1.1511117047581836,503787cd5535d724
+sixteen32,fp-bounded-gather-32,Bounded directory · 32 groups,1000,zipf,weighted,True,371.327996,907.279998,2.4433385248980795,ea9a44f4ada5b7a2
+sixteen32,fp-bounded-gather-32,Bounded directory · 32 groups,10000,uniform,unweighted,True,26.991999500000002,250.8319985,9.292827621014144,12cddfdc5028d809
+sixteen32,fp-bounded-gather-32,Bounded directory · 32 groups,10000,uniform,weighted,True,27.248001000000002,274.7039945,10.081620097562386,40a38295e594f395
+sixteen32,fp-bounded-gather-32,Bounded directory · 32 groups,10000,zipf,unweighted,True,288.415998,388.1279975,1.3457228454435457,52523d0c291eb9cf
+sixteen32,fp-bounded-gather-32,Bounded directory · 32 groups,10000,zipf,weighted,True,289.12000350000005,483.84000349999997,1.673491967497157,6b9f938e76eb1516
+sixteen33,fp-r11-striped-2,Dense integer sums · 2 replicas,1000,uniform,unweighted,True,35.471999999999994,76.19199950000001,2.1479476629454224,bc549fa11fe7a1da
+sixteen33,fp-r11-striped-2,Dense integer sums · 2 replicas,1000,uniform,weighted,True,35.440002,81.504002,2.299774193015,b148fcc4bd8ed397
+sixteen33,fp-r11-striped-2,Dense integer sums · 2 replicas,1000,zipf,unweighted,True,371.1840065,232.991993,0.6276994399541835,503787cd5535d724
+sixteen33,fp-r11-striped-2,Dense integer sums · 2 replicas,1000,zipf,weighted,True,371.327996,238.7040035,0.6428386926688933,ea9a44f4ada5b7a2
+sixteen33,fp-r11-striped-2,Dense integer sums · 2 replicas,10000,uniform,unweighted,True,26.2240005,123.0719985,4.693105405485331,12cddfdc5028d809
+sixteen33,fp-r11-striped-2,Dense integer sums · 2 replicas,10000,uniform,weighted,True,27.7279995,157.696001,5.687247686224172,40a38295e594f395
+sixteen33,fp-r11-striped-2,Dense integer sums · 2 replicas,10000,zipf,unweighted,True,288.383991,281.37600399999997,0.9756991122298463,52523d0c291eb9cf
+sixteen33,fp-r11-striped-2,Dense integer sums · 2 replicas,10000,zipf,weighted,True,289.0399995,279.008001,0.9652920062366661,6b9f938e76eb1516
+sixteen33,fp-r11-striped-4,Dense integer sums · 4 replicas,1000,uniform,unweighted,True,35.471999999999994,112.800002,3.179972992783041,bc549fa11fe7a1da
+sixteen33,fp-r11-striped-4,Dense integer sums · 4 replicas,1000,uniform,weighted,True,35.440002,160.6560055,4.533182743612712,b148fcc4bd8ed397
+sixteen33,fp-r11-striped-4,Dense integer sums · 4 replicas,1000,zipf,unweighted,True,371.1840065,245.5359995,0.6614940169842689,503787cd5535d724
+sixteen33,fp-r11-striped-4,Dense integer sums · 4 replicas,1000,zipf,weighted,True,371.327996,183.6640015,0.4946139355999433,ea9a44f4ada5b7a2
+sixteen33,fp-r11-striped-4,Dense integer sums · 4 replicas,10000,uniform,unweighted,True,26.2240005,139.551997,5.321537307017669,12cddfdc5028d809
+sixteen33,fp-r11-striped-4,Dense integer sums · 4 replicas,10000,uniform,weighted,True,27.7279995,175.5519955,6.3312174937106445,40a38295e594f395
+sixteen33,fp-r11-striped-4,Dense integer sums · 4 replicas,10000,zipf,unweighted,True,288.383991,207.79199899999998,0.7205392999779936,52523d0c291eb9cf
+sixteen33,fp-r11-striped-4,Dense integer sums · 4 replicas,10000,zipf,weighted,True,289.0399995,215.072006,0.7440908053281393,6b9f938e76eb1516
+sixteen33,fp-r11-striped-8,Dense integer sums · 8 replicas,1000,uniform,unweighted,True,35.471999999999994,139.10400149999998,3.921515603856563,bc549fa11fe7a1da
+sixteen33,fp-r11-striped-8,Dense integer sums · 8 replicas,1000,uniform,weighted,True,35.440002,122.719999,3.4627537267069,b148fcc4bd8ed397
+sixteen33,fp-r11-striped-8,Dense integer sums · 8 replicas,1000,zipf,unweighted,True,371.1840065,202.16000100000002,0.5446355377922244,503787cd5535d724
+sixteen33,fp-r11-striped-8,Dense integer sums · 8 replicas,1000,zipf,weighted,True,371.327996,237.9679975,0.6408566013428193,ea9a44f4ada5b7a2
+sixteen33,fp-r11-striped-8,Dense integer sums · 8 replicas,10000,uniform,unweighted,True,26.2240005,125.5519985,4.787675263352744,12cddfdc5028d809
+sixteen33,fp-r11-striped-8,Dense integer sums · 8 replicas,10000,uniform,weighted,True,27.7279995,182.656005,6.587420956928393,40a38295e594f395
+sixteen33,fp-r11-striped-8,Dense integer sums · 8 replicas,10000,zipf,unweighted,True,288.383991,124.864001,0.4329782682007477,52523d0c291eb9cf
+sixteen33,fp-r11-striped-8,Dense integer sums · 8 replicas,10000,zipf,weighted,True,289.0399995,150.48000249999998,0.5206199929432257,6b9f938e76eb1516
+sixteen34,fp-list-f64-cert16,Bounded directory · FP64 certificate,1000,uniform,unweighted,True,35.696,610.576004,17.104885813536534,bc549fa11fe7a1da
+sixteen34,fp-list-f64-cert16,Bounded directory · FP64 certificate,1000,uniform,weighted,True,35.504000500000004,581.1040105,16.36728262495377,b148fcc4bd8ed397
+sixteen34,fp-list-f64-cert16,Bounded directory · FP64 certificate,1000,zipf,unweighted,True,371.1519985,831.6960039999999,2.240850129761594,503787cd5535d724
+sixteen34,fp-list-f64-cert16,Bounded directory · FP64 certificate,1000,zipf,weighted,True,371.3119925,861.4400029999999,2.3199897132328684,ea9a44f4ada5b7a2
+sixteen34,fp-list-f64-cert16,Bounded directory · FP64 certificate,10000,uniform,unweighted,True,25.92,318.3999955,12.283950443672838,12cddfdc5028d809
+sixteen34,fp-list-f64-cert16,Bounded directory · FP64 certificate,10000,uniform,weighted,True,27.248001000000002,239.0079945,8.771579041706582,40a38295e594f395
+sixteen34,fp-list-f64-cert16,Bounded directory · FP64 certificate,10000,zipf,unweighted,True,288.6559965,417.1520025,1.4451527339048367,52523d0c291eb9cf
+sixteen34,fp-list-f64-cert16,Bounded directory · FP64 certificate,10000,zipf,weighted,True,289.407998,406.2559905,1.4037483183170354,6b9f938e76eb1516
+sixteen35,fp-sampled-stripes-1,Sampled skew · 1 uniform replica,1000,uniform,unweighted,True,35.456002,87.10400000000001,2.456678561784829,bc549fa11fe7a1da
+sixteen35,fp-sampled-stripes-1,Sampled skew · 1 uniform replica,1000,uniform,weighted,True,35.456002,95.3439995,2.6890792565952584,b148fcc4bd8ed397
+sixteen35,fp-sampled-stripes-1,Sampled skew · 1 uniform replica,1000,zipf,unweighted,True,371.327996,112.3359985,0.3025249906015705,503787cd5535d724
+sixteen35,fp-sampled-stripes-1,Sampled skew · 1 uniform replica,1000,zipf,weighted,True,371.327996,120.991997,0.32583591407958373,ea9a44f4ada5b7a2
+sixteen35,fp-sampled-stripes-1,Sampled skew · 1 uniform replica,10000,uniform,unweighted,True,26.943999499999997,129.35999800000002,4.801068898475894,12cddfdc5028d809
+sixteen35,fp-sampled-stripes-1,Sampled skew · 1 uniform replica,10000,uniform,weighted,True,27.392000000000003,154.0800035,5.625000127774532,40a38295e594f395
+sixteen35,fp-sampled-stripes-1,Sampled skew · 1 uniform replica,10000,zipf,unweighted,True,287.952006,195.47200200000003,0.6788353542499719,52523d0c291eb9cf
+sixteen35,fp-sampled-stripes-1,Sampled skew · 1 uniform replica,10000,zipf,weighted,True,289.10400000000004,189.535998,0.6555979785821019,6b9f938e76eb1516
+sixteen35,fp-sampled-stripes-2,Sampled skew · 2 uniform replicas,1000,uniform,unweighted,True,35.456002,88.496003,2.4959385719799996,bc549fa11fe7a1da
+sixteen35,fp-sampled-stripes-2,Sampled skew · 2 uniform replicas,1000,uniform,weighted,True,35.456002,93.216002,2.629061279949161,b148fcc4bd8ed397
+sixteen35,fp-sampled-stripes-2,Sampled skew · 2 uniform replicas,1000,zipf,unweighted,True,371.327996,114.03200050000001,0.30709238659182597,503787cd5535d724
+sixteen35,fp-sampled-stripes-2,Sampled skew · 2 uniform replicas,1000,zipf,weighted,True,371.327996,120.64000200000001,0.3248879785514476,ea9a44f4ada5b7a2
+sixteen35,fp-sampled-stripes-2,Sampled skew · 2 uniform replicas,10000,uniform,unweighted,True,26.943999499999997,139.84000699999999,5.190024109078536,12cddfdc5028d809
+sixteen35,fp-sampled-stripes-2,Sampled skew · 2 uniform replicas,10000,uniform,weighted,True,27.392000000000003,147.5519985,5.3866821882301394,40a38295e594f395
+sixteen35,fp-sampled-stripes-2,Sampled skew · 2 uniform replicas,10000,zipf,unweighted,True,287.952006,189.7919995,0.659109836171796,52523d0c291eb9cf
+sixteen35,fp-sampled-stripes-2,Sampled skew · 2 uniform replicas,10000,zipf,weighted,True,289.10400000000004,174.592003,0.6039072548287121,6b9f938e76eb1516
