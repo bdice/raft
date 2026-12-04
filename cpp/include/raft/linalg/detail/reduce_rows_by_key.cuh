@@ -1541,6 +1541,228 @@ void rrbk_csr(DataIteratorT d_A,
   }
 }
 
+// ---------------------------------------------------------------- shared label bitsets
+
+/**
+ * Each block owns a column tile for two keys. Ballots record matching rows in
+ * shared memory, so the block can reduce those rows without a global sort or
+ * temporary allocation. Fixed row stripes and pairwise folds preserve the
+ * summation order across launches and devices.
+ */
+constexpr int kShortGroupedKeys = 2;
+constexpr int kShortGroupedWarpsPerKey = 4;
+constexpr int kShortGroupedWarps = kShortGroupedKeys * kShortGroupedWarpsPerKey;
+constexpr int kShortGroupedThreads = kShortGroupedWarps * WarpSize;
+constexpr int kShortGroupedVector = 4;
+
+template <int ColumnLanes,
+          int Vectors,
+          bool Vectorized,
+          typename DataIteratorT,
+          typename KeysIteratorT,
+          typename WeightT,
+          typename IdxT>
+RAFT_KERNEL __launch_bounds__(kShortGroupedThreads, 2)
+  rrbk_short_grouped_kernel(DataIteratorT data,
+                             IdxT ld,
+                             KeysIteratorT labels,
+                             const WeightT* weights,
+                             IdxT rows,
+                             IdxT columns,
+                             IdxT keys,
+                             IdxT words,
+                             float* sums)
+{
+  // A word encodes the original order of 32 row IDs. A label load feeds both
+  // key masks and all output columns in this CTA, without a global sort.
+  extern __shared__ uint32_t key_words[];
+  const int lane = laneId();
+  const int warp = threadIdx.x / WarpSize;
+  const IdxT first_key = static_cast<IdxT>(blockIdx.y) * kShortGroupedKeys;
+  for (IdxT word = warp; word < words; word += kShortGroupedWarps) {
+    const IdxT row   = word * WarpSize + lane;
+    const bool valid = row < rows;
+    const uint32_t label = valid ? static_cast<uint32_t>(labels[row]) : 0;
+    const auto left = __ballot_sync(0xffffffffu, valid && label == first_key);
+    const auto right = __ballot_sync(0xffffffffu, valid && label == first_key + 1);
+    if (lane == 0) {
+      key_words[word] = left;
+      key_words[words + word] = right;
+    }
+  }
+  __syncthreads();
+
+  constexpr int tile = ColumnLanes * Vectors * kShortGroupedVector;
+  const int key_slot = warp / kShortGroupedWarpsPerKey;
+  const int row_warp = warp % kShortGroupedWarpsPerKey;
+  const int col_lane = lane % ColumnLanes;
+  const int row_group = lane / ColumnLanes;
+  const IdxT key = first_key + key_slot;
+  const IdxT col0 = static_cast<IdxT>(blockIdx.x) * tile + col_lane * kShortGroupedVector;
+  uint32_t group_mask = 0xffffffffu;
+  if constexpr (ColumnLanes < WarpSize) {
+    group_mask = ((1u << ColumnLanes) - 1u) << (row_group * ColumnLanes);
+  }
+  __shared__ float subgroup_sums[kShortGroupedWarps][Vectors][kShortGroupedVector][ColumnLanes];
+  __shared__ bool subgroup_present[kShortGroupedWarps];
+  float acc[2][Vectors][kShortGroupedVector]{};
+  bool any_match = false;
+
+  // Each subgroup takes a fixed contiguous subrange of each striped bitmap
+  // word. There are no warp collectives inside this variable-length loop.
+  if (key < keys) {
+    for (IdxT word = row_warp; word < words; word += kShortGroupedWarpsPerKey) {
+      const uint32_t complete_word = key_words[key_slot * words + word];
+      any_match |= complete_word != 0;
+      uint32_t remaining = complete_word & group_mask;
+      while (remaining != 0) {
+        float weights_ahead[2];
+        bool row_valid[2];
+        float values[2][Vectors][kShortGroupedVector];
+#pragma unroll
+        for (int u = 0; u < 2; ++u) {
+          row_valid[u] = remaining != 0;
+          if (!row_valid[u]) { continue; }
+          const IdxT row = word * WarpSize + __ffs(remaining) - 1;
+          remaining &= remaining - 1;
+          weights_ahead[u] = rrbk_weight<float>(weights, row);
+#pragma unroll
+          for (int v = 0; v < Vectors; ++v) {
+            const IdxT col = col0 + v * ColumnLanes * kShortGroupedVector;
+            const IdxT row_address = row * ld;
+            if constexpr (Vectorized) {
+              rrbk_load<kShortGroupedVector>(data, row_address + col, col < columns, values[u][v]);
+            } else {
+#pragma unroll
+              for (int c = 0; c < kShortGroupedVector; ++c) {
+                values[u][v][c] = col + c < columns
+                                    ? static_cast<float>(data[row_address + col + c])
+                                    : 0.0f;
+              }
+            }
+          }
+        }
+#pragma unroll
+        for (int u = 0; u < 2; ++u) {
+          if (!row_valid[u]) { continue; }
+#pragma unroll
+          for (int v = 0; v < Vectors; ++v) {
+#pragma unroll
+            for (int c = 0; c < kShortGroupedVector; ++c) {
+              acc[u][v][c] = rrbk_fma(values[u][v][c], weights_ahead[u], acc[u][v][c]);
+            }
+          }
+        }
+      }
+    }
+  }
+
+#pragma unroll
+  for (int v = 0; v < Vectors; ++v) {
+#pragma unroll
+    for (int c = 0; c < kShortGroupedVector; ++c) {
+      float value = __fadd_rn(acc[0][v][c], acc[1][v][c]);
+#pragma unroll
+      for (int step = WarpSize / 2; step >= ColumnLanes; step /= 2) {
+        value = __fadd_rn(value, __shfl_down_sync(0xffffffffu, value, step));
+      }
+      if (row_group == 0) { subgroup_sums[warp][v][c][col_lane] = value; }
+    }
+  }
+  if (lane == 0) { subgroup_present[warp] = any_match; }
+  __syncthreads();
+
+  if (key >= keys || row_warp != 0 || row_group != 0) { return; }
+  const int first = key_slot * kShortGroupedWarpsPerKey;
+  if (!(subgroup_present[first] || subgroup_present[first + 1] ||
+        subgroup_present[first + 2] || subgroup_present[first + 3])) {
+    return;
+  }
+#pragma unroll
+  for (int v = 0; v < Vectors; ++v) {
+    const IdxT col = col0 + v * ColumnLanes * kShortGroupedVector;
+#pragma unroll
+    for (int c = 0; c < kShortGroupedVector; ++c) {
+      if (col + c < columns) {
+        const float left = __fadd_rn(subgroup_sums[first][v][c][col_lane],
+                                     subgroup_sums[first + 1][v][c][col_lane]);
+        const float right = __fadd_rn(subgroup_sums[first + 2][v][c][col_lane],
+                                      subgroup_sums[first + 3][v][c][col_lane]);
+        const IdxT i = key * columns + col + c;
+        sums[i] = __fadd_rn(sums[i], __fadd_rn(left, right));
+      }
+    }
+  }
+}
+
+template <typename DataIteratorT, typename KeysIteratorT, typename WeightT, typename SumsT, typename IdxT>
+bool rrbk_try_short_grouped(DataIteratorT data,
+                            IdxT ld,
+                            KeysIteratorT labels,
+                            const WeightT* weights,
+                            IdxT rows,
+                            IdxT columns,
+                            IdxT keys,
+                            SumsT* sums,
+                            cudaStream_t stream,
+                            bool dry_run)
+{
+  if constexpr (!std::is_same_v<SumsT, float>) {
+    return false;
+  } else {
+    // Bound repeated label scans and cap the two bitsets at 16 KiB per block.
+    if (rows <= 4096 || rows > 65536 || columns < 128 || columns > 4096 || keys < 16 ||
+        keys > 256 || rows * keys > 4 * 1024 * 1024) {
+      return false;
+    }
+    const IdxT words = ceildiv<IdxT>(rows, WarpSize);
+    const auto shared_bytes = static_cast<size_t>(kShortGroupedKeys) * words * sizeof(uint32_t);
+    auto launch = [&](auto lanes, auto vecs, auto aligned) {
+      constexpr int column_lanes = decltype(lanes)::value;
+      constexpr int vectors = decltype(vecs)::value;
+      constexpr int tile = column_lanes * vectors * kShortGroupedVector;
+      raft::launch_kernel({stream, shared_bytes, dry_run},
+                          dim3(static_cast<uint32_t>(ceildiv<IdxT>(columns, tile)),
+                               static_cast<uint32_t>(ceildiv<IdxT>(keys, kShortGroupedKeys))),
+                          dim3(kShortGroupedThreads),
+                          rrbk_short_grouped_kernel<column_lanes,
+                                                    vectors,
+                                                    decltype(aligned)::value,
+                                                    DataIteratorT,
+                                                    KeysIteratorT,
+                                                    WeightT,
+                                                    IdxT>,
+                          data,
+                          ld,
+                          labels,
+                          weights,
+                          rows,
+                          columns,
+                          keys,
+                          words,
+                          sums);
+    };
+    auto dispatch = [&](auto aligned) {
+      if (columns <= 256) {
+        launch(std::integral_constant<int, 8>{}, std::integral_constant<int, 1>{}, aligned);
+      } else if (columns <= 1024) {
+        launch(std::integral_constant<int, 16>{}, std::integral_constant<int, 1>{}, aligned);
+      } else {
+        launch(std::integral_constant<int, 32>{}, std::integral_constant<int, 2>{}, aligned);
+      }
+    };
+    if constexpr (std::is_same_v<DataIteratorT, const float*> ||
+                  std::is_same_v<DataIteratorT, float*>) {
+      if (columns % 4 == 0 && ld % 4 == 0 && raft::is_aligned(data, 16)) {
+        dispatch(std::true_type{});
+        return true;
+      }
+    }
+    dispatch(std::false_type{});
+    return true;
+  }
+}
+
 // ---------------------------------------------------------------- dispatch
 
 /**
@@ -1568,6 +1790,7 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
                "Too many keys");
   // IdxT may be unsigned or 32-bit; all paths index with int64_t.
   const int64_t m = nrows, n = ncols, k = nkeys, ld = lda;
+  if (rrbk_try_short_grouped(d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run)) { return; }
   // On wide FP32 input, a column-tiled private reduction rereads keys and weights
   // for each tile. The sorted row path amortizes the sort over the full matrix.
   const bool wide_float = std::is_same_v<SumsT, float> && m >= 65'536 && n >= 512 && k <= 128;
