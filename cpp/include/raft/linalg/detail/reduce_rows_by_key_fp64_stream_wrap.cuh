@@ -590,21 +590,26 @@ RAFT_KERNEL cooperative_finish(const double* input, int64_t stride, Keys labels,
 template <int Columns, unsigned Shards, bool Weighted, class Keys, class Weight>
 bool try_finish_cooperative(const double* input, int64_t stride, Keys labels, const Weight* weights,
                             int rows, unsigned keys, double* output, const digit_t* extra,
-                            digit_t* fine, digit_t* broad, unsigned* active, cudaStream_t stream)
+                            digit_t* fine, digit_t* broad, unsigned* active, cudaStream_t stream, bool fixed_grid)
 {
   cudaStreamCaptureStatus capture{};
   RAFT_CUDA_TRY(cudaStreamIsCapturing(stream, &capture));
   if (capture != cudaStreamCaptureStatusNone) { return false; }
-  int device = 0, supported = 0, sm_count = 0;
-  RAFT_CUDA_TRY(cudaGetDevice(&device));
-  RAFT_CUDA_TRY(cudaDeviceGetAttribute(&supported, cudaDevAttrCooperativeLaunch, device));
-  if (!supported) { return false; }
-  RAFT_CUDA_TRY(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount, device));
   auto kernel = cooperative_finish<Columns, Shards, Weighted, Keys, Weight>;
-  int blocks_per_sm = 0;
-  RAFT_CUDA_TRY(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks_per_sm, kernel, kFinishThreads, 0));
-  if (blocks_per_sm == 0) { return false; }
-  const auto blocks = static_cast<unsigned>(sm_count * std::min(2, blocks_per_sm));
+  // The runtime checks residency. When this grid cannot be launched the
+  // ordinary kernels below complete the same fixed-order reduction.
+  unsigned blocks = 128;
+  if (!fixed_grid) {
+    int device = 0, supported = 0, sm_count = 0;
+    RAFT_CUDA_TRY(cudaGetDevice(&device));
+    RAFT_CUDA_TRY(cudaDeviceGetAttribute(&supported, cudaDevAttrCooperativeLaunch, device));
+    if (!supported) { return false; }
+    RAFT_CUDA_TRY(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount, device));
+    int blocks_per_sm = 0;
+    RAFT_CUDA_TRY(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks_per_sm, kernel, kFinishThreads, 0));
+    if (blocks_per_sm == 0) { return false; }
+    blocks = static_cast<unsigned>(sm_count * std::min(2, blocks_per_sm));
+  }
   void* args[]{&input, &stride, &labels, &weights, &rows, &keys, &output, &extra, &fine, &broad, &active};
   const auto result = cudaLaunchCooperativeKernel(reinterpret_cast<const void*>(kernel), dim3(blocks),
                                                  dim3(kFinishThreads), args, 0, stream);
@@ -617,10 +622,19 @@ bool try_finish_cooperative(const double* input, int64_t stride, Keys labels, co
   return true;
 }
 
+template <unsigned Threads>
+RAFT_KERNEL initialize_output(double* output, unsigned cells, digit_t* scratch, unsigned words)
+{
+  const unsigned first = blockIdx.x * Threads + threadIdx.x;
+  const unsigned step  = gridDim.x * Threads;
+  for (unsigned i = first; i < words; i += step) { scratch[i] = 0; }
+  for (unsigned i = first; i < cells; i += step) { output[i] = 0.0; }
+}
+
 template <class Keys, class Weight, class Workspace = rrbk_no_caller_workspace>
 bool try_reduce(const double* input, int64_t stride, Keys labels, const Weight* weights,
                 int64_t rows, int64_t columns, int64_t keys, double* output, cudaStream_t stream,
-                bool dry_run, bool reset, Workspace workspace = {})
+                bool dry_run, bool reset, Workspace workspace = {}, bool initialize = false)
 {
   const auto shards = shard_count(stride, rows, columns, keys, weights != nullptr, reset);
   if (shards == 0) { return false; }
@@ -636,14 +650,20 @@ bool try_reduce(const double* input, int64_t stride, Keys labels, const Weight* 
         auto* fine = extra + (Shards - 1) * cells;
         auto* broad = fine + Shards * cells;
         auto* active = reinterpret_cast<unsigned*>(broad + cells);
-        RAFT_CUDA_TRY(cudaMemsetAsync(extra, 0, bytes, stream));
+        if (initialize) {
+          const auto words = static_cast<unsigned>(bytes / sizeof(digit_t));
+          raft::launch_kernel(stream, dim3(std::min(512u, ceildiv(words, 256u))), dim3(256),
+                              initialize_output<256>, output, cells, extra, words);
+        } else {
+          RAFT_CUDA_TRY(cudaMemsetAsync(extra, 0, bytes, stream));
+        }
         const auto blocks = std::min(8192u, ceildiv(n * Columns, unsigned{kScatterThreads}));
         raft::launch_kernel(stream, dim3(blocks), dim3(kScatterThreads),
                            scatter<Columns, Shards, Weighted, Keys, Weight>, input, stride,
                            labels, weights, n, k, output, extra, fine, broad, active);
         if constexpr (kUseCooperative) {
           if (try_finish_cooperative<Columns, Shards, Weighted>(input, stride, labels, weights,
-                static_cast<int>(n), k, output, extra, fine, broad, active, stream)) {
+                static_cast<int>(n), k, output, extra, fine, broad, active, stream, initialize)) {
             return;
           }
         }

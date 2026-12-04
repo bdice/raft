@@ -3898,6 +3898,18 @@ void reduce_rows_by_key(const DataIteratorT d_A,
       return;
     }
   }
+  if constexpr (std::is_same_v<SumsT, double> &&
+                (std::is_same_v<DataIteratorT, const double*> || std::is_same_v<DataIteratorT, double*>)) {
+    const int64_t m = nrows, n = ncols, k = nkeys, ld = lda;
+    const bool narrow = (n == 4 && k >= 768 && k <= 1536) || (n == 1 && k >= 8192 && k <= 12288);
+    // On these unweighted shapes, initialize the modular output and its carry
+    // storage together. The exact fallback also writes every output on reset.
+    if (narrow && d_weights == nullptr && !rrbk_make_priv_plan<double>(m, n, k).ok &&
+        rrbk_fp64_stream_wrap::try_reduce(
+          d_A, ld, d_keys, d_weights, m, n, k, d_sums, stream, dry_run, reset_sums, workspace, true)) {
+      return;
+    }
+  }
   if (!dry_run && output_bytes != 0) {
     RAFT_CUDA_TRY(cudaMemsetAsync(d_sums, 0, output_bytes, stream));
   }
