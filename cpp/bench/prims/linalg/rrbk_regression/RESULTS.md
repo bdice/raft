@@ -30,6 +30,13 @@ A GB300 control tested one native FP32 vector atomic per four features by routin
 <!-- post12-fixtures -->
 Separate native tests exercised signed wrap corrections, partial sums, interval certification and failed allocations in seven experimental kernels. Each fixture is paired with its compiled header and binary hash. [GB300 edge tests](results/gb300-2026-12-03/round13-exploratory-edge-fixtures.zip)
 
+<!-- post12-broad-stress -->
+Subsequent FP64 trials measured the same 40 shape and input-family combinations per arm. At 1,000 uniform keys and four weighted columns, extending the fixed-point range reduced mixed-power runtime from 51.5 ms to 67.0 µs. Matched upstream took 25.2 µs. For unweighted wide-power inputs at the same shape, a separate 81-bit interval with per-sign tail counts took 100.1 µs versus 1,195.5 µs for round twelve and 40.9 µs upstream. At 10,000 keys and one unweighted column the interval still took 1,903.6 µs versus 344.5 µs for round twelve. [FP64 input-family heatmap](results/gb300-2026-12-03/stream-families4-comparison.png) · [Matched timings, code and manifests](results/gb300-2026-12-03/stream-families4-comparison.zip)
+
+Two high-key FP32 C16 trials used an in-output q23 integer plus q41 residuals and a bounded list of corrections. Both passed 28 directed cases on each GPU. GB300 times ranged from 229 to 268 µs for uniform keys and 16.3 to 16.6 ms for Zipf keys. In the independent Ada profile one hot key exhausted its correction list and triggered a 21.7–22.2 ms exact replay. [Source, native samples, model and edge fixtures](results/gb300-2026-12-03/fp32-c16-modular-corrections.zip)
+
+A separate binary64 correction experiment for FP32 initially failed poisoned-output replay. Both corrected versions passed the native adversarial tests and were slower than the current build. [Failing and corrected variants, native evidence and timings](results/gb300-2026-12-03/fp32-directed-add-corrections.zip)
+
 <!-- round12-recheck -->
 Four fresh, order-balanced rounds repeated all 25 cases initially above 1.06× upstream. The pooled medians exceeded the 10% limit for 0 of 0 rechecked cuML reductions, 21 of 22 cuVS reductions and 0 of 3 balanced fits. [Per-round medians](results/gb300-2026-12-03/round12-recheck-medians.csv) · [Fresh samples](results/gb300-2026-12-03/round12-recheck-samples.csv.gz)
 
