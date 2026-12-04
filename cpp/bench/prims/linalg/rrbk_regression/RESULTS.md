@@ -5,6 +5,20 @@ SPDX-License-Identifier: Apache-2.0
 
 # GB300 results for RAFT #3208
 
+## Thirteenth full sweep
+
+**756/777 cases met the 10% upstream limit.** The combined build uses the measured FP32 four- and sixteen-column changes and the fixed-order narrow FP64 change. The paired timings include temporary allocation through the original RAFT API. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round13-medians.csv) · [All timings](results/gb300-2026-12-03/round13-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round13-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round13-cuml.png) | 512/512 | 0.719× | 1.081× | [Ada and GB10](results/gb300-2026-12-03/round13-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round13-cuvs.png) | 219/240 | 0.692× | 3.560× | [Ada and GB10](results/gb300-2026-12-03/round13-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round13-training.png) | 25/25 | 0.923× | 1.062× | [B100 and H100](results/gb300-2026-12-03/round13-training.png) |
+
+The largest slowdown was the weighted uniform FP64 reduction at 1,000 keys and 16 columns. It took 239.2 µs versus 67.2 µs upstream.
+
+All 21 misses used uniform keys. Nine had one or four columns, eight had 16 columns, and four had 64 columns. The comparison heatmap shows the reviewed PR and the combined fork on the same GB300, each against its paired upstream control. [High-key-count cuVS heatmap](results/gb300-2026-12-03/round13-cuvs-reviewed-focus.png)
+
 ## Isolated narrow FP64 sweep
 
 **756/777 cases met the 10% upstream limit.** The FP64 trial uses fixed-point accumulation, a 100-bit rounding interval, and exact replay for unresolved outputs. The GB300 timings include the original RAFT call and its temporary allocations. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round13-fp64-isolate-medians.csv) · [All timings](results/gb300-2026-12-03/round13-fp64-isolate-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round13-fp64-isolate-build.zip)
