@@ -19,6 +19,21 @@ The largest slowdown was the weighted uniform FP32 reduction at 10,000 keys and 
 
 At 1,000 keys and 16 FP32 columns, the sampled dispatch reduced the uniform medians from 69.0 to 48.0 µs unweighted and from 76.2 to 64.1 µs weighted across the two full sweeps. Paired upstream measured 36.1 and 35.5 µs in the combined run. The Zipf medians fell from 109.2 to 100.4 µs unweighted and from 117.3 to 105.5 µs weighted. The single fit above the limit had 100 clusters and 128 features, at 176.4 ms versus 160.0 ms upstream. [High-key-count cuVS heatmap compared with the reviewed PR](results/gb300-2026-12-03/round14-cuvs-reviewed-focus.png)
 
+### Matched GB300 profiles for weighted FP32 reductions
+
+The Systems and Compute captures used the two binaries from the combined sweep. Each unprofiled median uses twenty cold-cache repetitions with one million uniform labels.
+
+| Keys × columns | Build | Unprofiled µs | Time with a kernel or memset active in Systems, µs | Profiled kernel | Its duration in Compute, µs |
+|---|---|---:|---:|---|---:|
+| 1,000 × 16 | Upstream | 35.456 | 31.360 | `sum_rows_by_key_kernel_rowmajor_elementwise` | 32.000 |
+| 1,000 × 16 | Fork | 64.128 | 51.743 | `tagged_scatter` | 44.256 |
+| 10,000 × 64 | Fork | 232.576 | 133.281 | `rrbk_csr_reduce_kernel` | 73.760 |
+| 10,000 × 64 | Upstream | 74.368 | 72.768 | `sum_rows_by_key_kernel_rowmajor_elementwise` | 65.952 |
+
+For the 10,000-key, 64-column fork capture, the kernel and memset durations sum to 142.881 µs. Concurrent activity accounts for 9.600 µs of that sum. The table counts each occupied interval once.
+
+[Kernel counters, event boundaries and build fingerprints](results/gb300-2026-12-03/nsight-round14-coalesced.zip)
+
 ## Sorted-label fix
 
 **756/777 cases met the 10% upstream limit.** This build maps invalid labels to a sentinel before the segmented and CSR sorts. It retains the R13 arithmetic for valid labels. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round14-sorted-medians.csv) · [All timings](results/gb300-2026-12-03/round14-sorted-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round14-sorted-build.zip)
