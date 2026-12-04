@@ -17,12 +17,14 @@
 #include <rmm/device_buffer.hpp>
 #include <rmm/device_uvector.hpp>
 
+#include <cooperative_groups.h>
 #include <cub/device/device_radix_sort.cuh>
 #include <cub/device/device_scan.cuh>
 
 #include <algorithm>
 #include <climits>
 #include <cstdint>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <type_traits>
@@ -100,12 +102,26 @@ constexpr std::size_t kPrivSmemBytes = 48 * 1024;
 constexpr int kPrivMaxThreads        = 512;
 constexpr int kPrivMinThreads        = 96;
 constexpr int kPrivMaxParts          = 256;
+constexpr int kPrivCohortSize        = 8;
+
+enum class rrbk_priv_output { per_block, per_block_for_cohort, per_cohort };
+
+template <typename SumsT>
+DI SumsT rrbk_rank_add(SumsT a, SumsT b)
+{
+  if constexpr (std::is_same_v<SumsT, float>) {
+    return __fadd_rn(a, b);
+  } else {
+    return __dadd_rn(a, b);
+  }
+}
 
 /**
  * Few keys: each block owns a fixed range of rows and one tile of columns. It holds n_copies copies
  * of the (nkeys x tile_cols) sums in shared memory; each thread owns one column of one copy and
  * adds its rows in row order, so no atomics are needed. The copies are added in copy order and
- * written to the block's slot of `partials`.
+ * written to global partials. A cluster can first combine a fixed group of blocks in
+ * distributed shared memory. The portable path performs the same fold over global partials.
  */
 template <int kRowsAhead,
           typename DataIteratorT,
@@ -113,8 +129,9 @@ template <int kRowsAhead,
           typename WeightT,
           typename SumsT,
           typename IdxT,
-          bool WholeRows   = false,
-          int DenseColumns = 0>
+          bool WholeRows = false,
+          int DenseColumns = 0,
+          rrbk_priv_output Output = rrbk_priv_output::per_block>
 RAFT_KERNEL __launch_bounds__(kPrivMaxThreads) rrbk_priv_kernel(DataIteratorT d_A,
                                                                 IdxT lda,
                                                                 const WeightT* d_weights,
@@ -124,23 +141,29 @@ RAFT_KERNEL __launch_bounds__(kPrivMaxThreads) rrbk_priv_kernel(DataIteratorT d_
                                                                 IdxT nkeys,
                                                                 int tile_cols,
                                                                 IdxT rows_per_part,
+                                                                IdxT active_parts,
                                                                 SumsT* partials)
 {
-  if constexpr (DenseColumns > 0) { lda = ncols = tile_cols = DenseColumns; }
+  if constexpr (DenseColumns > 0) {
+    lda = ncols = tile_cols = DenseColumns;
+  }
   extern __shared__ __align__(16) unsigned char rrbk_priv_smem[];
   SumsT* priv        = reinterpret_cast<SumsT*>(rrbk_priv_smem);
   const int n_copies = blockDim.x / tile_cols;
   const int c        = threadIdx.x % tile_cols;
   const int p        = threadIdx.x / tile_cols;
   const IdxT col     = WholeRows ? c : static_cast<IdxT>(blockIdx.y) * tile_cols + c;
-  const IdxT r0      = static_cast<IdxT>(blockIdx.x) * rows_per_part;
-  const IdxT r1      = std::min<IdxT>(r0 + rows_per_part, nrows);
+  constexpr bool kCluster = Output == rrbk_priv_output::per_cohort;
+  const IdxT part         = static_cast<IdxT>(blockIdx.x);
+  // Padded cluster ranks take part in the shared fold with a zero contribution.
+  const IdxT r0 = kCluster && part >= active_parts ? nrows : part * rows_per_part;
+  const IdxT r1 = r0 + std::min<IdxT>(rows_per_part, nrows - r0);
   const IdxT n_copy  = nkeys * tile_cols;
   for (IdxT i = threadIdx.x; i < n_copies * n_copy; i += blockDim.x) {
     priv[i] = SumsT(0);
   }
   __syncthreads();
-  if (WholeRows || col < ncols) {
+  if ((WholeRows || col < ncols) && (!kCluster || p < r1 - r0)) {
     SumsT* mine = priv + static_cast<IdxT>(p) * n_copy + c;
     for (IdxT r = r0 + p; r < r1; r += static_cast<IdxT>(kRowsAhead) * n_copies) {
       SumsT a[kRowsAhead], w[kRowsAhead];
@@ -160,7 +183,6 @@ RAFT_KERNEL __launch_bounds__(kPrivMaxThreads) rrbk_priv_kernel(DataIteratorT d_
     }
   }
   __syncthreads();
-  SumsT* out = partials + static_cast<IdxT>(blockIdx.x) * nkeys * ncols;
   for (IdxT i = threadIdx.x; i < n_copy; i += blockDim.x) {
     const IdxT cc = static_cast<IdxT>(blockIdx.y) * tile_cols + i % tile_cols;
     if (!WholeRows && cc >= ncols) { continue; }
@@ -168,17 +190,42 @@ RAFT_KERNEL __launch_bounds__(kPrivMaxThreads) rrbk_priv_kernel(DataIteratorT d_
     for (int q = 0; q < n_copies; ++q) {
       t += priv[static_cast<IdxT>(q) * n_copy + i];
     }
-    if constexpr (WholeRows) {
+    if constexpr (kCluster) {
+      // One thread owns this output in every copy during the fold. It can reuse copy zero
+      // after reading its own entries without overwriting another thread's inputs.
+      priv[i] = t;
+    } else if constexpr (WholeRows && Output == rrbk_priv_output::per_block) {
       partials[static_cast<size_t>(i) * gridDim.x + blockIdx.x] = t;
     } else {
-      out[(i / tile_cols) * ncols + cc] = t;
+      partials[static_cast<size_t>(part) * nkeys * ncols + (i / tile_cols) * ncols + cc] = t;
     }
   }
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+  if constexpr (kCluster) {
+    auto cluster = cooperative_groups::this_cluster();
+    cluster.sync();
+    const auto rank_outputs = ceildiv<IdxT>(n_copy, kPrivCohortSize * WarpSize) * WarpSize;
+    const IdxT first        = cluster.block_rank() * rank_outputs;
+    const IdxT last         = std::min<IdxT>(first + rank_outputs, n_copy);
+    SumsT* out              = partials + static_cast<size_t>(part / kPrivCohortSize) * n_copy;
+    for (IdxT i = first + threadIdx.x; i < last; i += blockDim.x) {
+      SumsT sum = SumsT(0);
+#pragma unroll
+      for (int rank = 0; rank < kPrivCohortSize; ++rank) {
+        sum = rrbk_rank_add(sum, cluster.map_shared_rank(priv, rank)[i]);
+      }
+      out[i] = sum;
+    }
+    // A rank can return only after every peer has finished reading its shared memory.
+    cluster.sync();
+  }
+#endif
 }
 
 /** Adds the n_parts partials of each output in a fixed order: thread row s adds partials s, s + 8,
- * ..., then the 8 rows are added in order. */
-template <typename SumsT, typename IdxT>
+ * ..., then the 8 rows are added in order. For the portable cohort path, recover the logical
+ * cohort partial in the same rank order as the distributed shared-memory kernel. */
+template <typename SumsT, typename IdxT, bool FoldCohorts = false>
 RAFT_KERNEL rrbk_ordered_partials_kernel(const SumsT* partials,
                                          IdxT n_parts,
                                          IdxT n_out,
@@ -189,8 +236,20 @@ RAFT_KERNEL rrbk_ordered_partials_kernel(const SumsT* partials,
   const IdxT i = static_cast<IdxT>(blockIdx.x) * 32 + threadIdx.x;
   SumsT t      = SumsT(0);
   if (i < n_out) {
-    for (IdxT b = threadIdx.y; b < n_parts; b += kSplit) {
-      t += partials[b * n_out + i];
+    const IdxT parts = FoldCohorts ? ceildiv<IdxT>(n_parts, kPrivCohortSize) : n_parts;
+    for (IdxT b = threadIdx.y; b < parts; b += kSplit) {
+      if constexpr (FoldCohorts) {
+        SumsT sum = SumsT(0);
+        const auto first = b * kPrivCohortSize;
+#pragma unroll
+        for (int rank = 0; rank < kPrivCohortSize; ++rank) {
+          const auto p = first + rank;
+          sum = rrbk_rank_add(sum, p < n_parts ? partials[p * n_out + i] : SumsT(0));
+        }
+        t += sum;
+      } else {
+        t += partials[b * n_out + i];
+      }
     }
   }
   part[threadIdx.y][threadIdx.x] = t;
@@ -220,6 +279,22 @@ RAFT_KERNEL rrbk_fold_private_transposed(const SumsT* partials, IdxT parts, IdxT
   if (threadIdx.x % 32 == 0) { sums[output] += partial; }
 }
 
+template <typename Kernel>
+bool rrbk_can_launch_priv_cluster(Kernel kernel, cudaLaunchConfig_t const& config)
+{
+  int device, cluster_launch;
+  RAFT_CUDA_TRY(cudaGetDevice(&device));
+  RAFT_CUDA_TRY(cudaDeviceGetAttribute(&cluster_launch, cudaDevAttrClusterLaunch, device));
+  if (!cluster_launch) { return false; }
+  cudaFuncAttributes attributes{};
+  RAFT_CUDA_TRY(cudaFuncGetAttributes(&attributes, kernel));
+  // A forward-compatible binary can run a kernel compiled from pre-SM90 virtual code.
+  if (attributes.ptxVersion < 90 || attributes.binaryVersion < 90) { return false; }
+  int max_size;
+  RAFT_CUDA_TRY(cudaOccupancyMaxPotentialClusterSize(&max_size, kernel, &config));
+  return max_size >= kPrivCohortSize;
+}
+
 template <typename DataIt, typename KeyIt, typename Weight, typename Sum, typename Index>
 void rrbk_priv_whole_rows(DataIt data,
                           Index stride,
@@ -233,31 +308,70 @@ void rrbk_priv_whole_rows(DataIt data,
                           bool dry_run)
 {
   const size_t copy_bytes = sizeof(Sum) * key_count * columns;
-  const auto copies =
-    static_cast<int>(std::min<size_t>(kPrivMaxThreads / columns, kPrivSmemBytes / copy_bytes));
+  const auto copies = static_cast<int>(
+    std::min<size_t>(kPrivMaxThreads / columns, kPrivSmemBytes / copy_bytes));
   const auto threads = static_cast<unsigned>(copies * columns);
   // Fixed bounds provide enough independent loads while keeping partials small.
   // The arithmetic tree must be identical on GPUs with different SM counts.
-  const Index max_parts     = threads >= 256 ? 304 : 608;
+  const Index default_max_parts = threads >= 256 ? 304 : 608;
+  // Target about 1 MiB after folding eight private partials into each cohort.
+  const Index max_parts = std::min<Index>(default_max_parts, (size_t{8} << 20) / copy_bytes);
   const Index rows_per_part = std::max<Index>(ceildiv(rows, max_parts), copies * 8);
-  const Index parts         = ceildiv(rows, rows_per_part);
-  const Index outputs       = key_count * columns;
-  rmm::device_uvector<Sum> partials(static_cast<size_t>(parts) * outputs, stream);
+  const Index parts = ceildiv(rows, rows_per_part);
+  const Index outputs = key_count * columns;
+  const auto smem          = copy_bytes * copies;
+  constexpr size_t kCohortScratchThreshold = size_t{1} << 20;
+  const auto cohorts = ceildiv<Index>(parts, kPrivCohortSize);
+  const bool use_cohorts = static_cast<size_t>(parts) * copy_bytes > kCohortScratchThreshold;
   auto launch = [&]<int DenseColumns>() {
-    raft::launch_kernel({stream, copy_bytes * copies, dry_run},
-                        dim3(static_cast<unsigned>(parts)),
-                        dim3(threads),
-                        rrbk_priv_kernel<8, DataIt, KeyIt, Weight, Sum, Index, true, DenseColumns>,
-                        data,
-                        stride,
-                        weights,
-                        keys,
-                        rows,
-                        columns,
-                        key_count,
-                        static_cast<int>(columns),
-                        rows_per_part,
-                        partials.data());
+    auto launch_blocks = [&](auto kernel, Index grid_parts, Sum* partials,
+                             std::initializer_list<cudaLaunchAttribute> attrs = {}) {
+      raft::launch_kernel({stream, smem, dry_run, attrs},
+                          dim3(static_cast<unsigned>(grid_parts)),
+                          dim3(threads),
+                          kernel,
+                          data, stride, weights, keys, rows, columns, key_count,
+                          static_cast<int>(columns), rows_per_part, parts, partials);
+    };
+    if (!use_cohorts) {
+      rmm::device_uvector<Sum> partials(static_cast<size_t>(parts) * outputs, stream);
+      launch_blocks(rrbk_priv_kernel<8, DataIt, KeyIt, Weight, Sum, Index, true, DenseColumns>,
+                    parts, partials.data());
+      raft::launch_kernel({stream, 0, dry_run},
+                          dim3(static_cast<unsigned>(ceildiv(outputs, Index{4}))), dim3(128),
+                          rrbk_fold_private_transposed<Sum, Index>,
+                          static_cast<const Sum*>(partials.data()), parts, outputs, sums);
+      return;
+    }
+
+    constexpr auto cluster_kernel = rrbk_priv_kernel<8, DataIt, KeyIt, Weight, Sum, Index,
+      true, DenseColumns, rrbk_priv_output::per_cohort>;
+    cudaLaunchAttribute cluster_dim{};
+    cluster_dim.id               = cudaLaunchAttributeClusterDimension;
+    cluster_dim.val.clusterDim.x = kPrivCohortSize;
+    cluster_dim.val.clusterDim.y = 1;
+    cluster_dim.val.clusterDim.z = 1;
+    cudaLaunchConfig_t config{};
+    config.gridDim          = dim3(static_cast<unsigned>(cohorts * kPrivCohortSize));
+    config.blockDim         = dim3(threads);
+    config.dynamicSmemBytes = smem;
+    config.stream           = stream;
+    config.attrs            = &cluster_dim;
+    config.numAttrs         = 1;
+    const bool clustered = rrbk_can_launch_priv_cluster(cluster_kernel, config);
+    const auto stored    = clustered ? cohorts : parts;
+    rmm::device_uvector<Sum> partials(static_cast<size_t>(stored) * outputs, stream);
+    if (clustered) {
+      launch_blocks(cluster_kernel, cohorts * kPrivCohortSize, partials.data(), {cluster_dim});
+    } else {
+      launch_blocks(rrbk_priv_kernel<8, DataIt, KeyIt, Weight, Sum, Index, true,
+                     DenseColumns, rrbk_priv_output::per_block_for_cohort>, parts, partials.data());
+    }
+    const auto fold_kernel = clustered ? rrbk_ordered_partials_kernel<Sum, Index>
+                                       : rrbk_ordered_partials_kernel<Sum, Index, true>;
+    raft::launch_kernel({stream, 0, dry_run},
+                        dim3(static_cast<unsigned>(ceildiv(outputs, Index{32}))), dim3(32, 8),
+                        fold_kernel, static_cast<const Sum*>(partials.data()), stored, outputs, sums);
   };
   if constexpr (sizeof(Index) == 4) {
     switch (stride == columns ? columns : 0) {
@@ -275,14 +389,6 @@ void rrbk_priv_whole_rows(DataIt data,
   } else {
     launch.template operator()<0>();
   }
-  raft::launch_kernel({stream, 0, dry_run},
-                      dim3(static_cast<unsigned>(ceildiv(outputs, Index{4}))),
-                      dim3(128),
-                      rrbk_fold_private_transposed<Sum, Index>,
-                      static_cast<const Sum*>(partials.data()),
-                      parts,
-                      outputs,
-                      sums);
 }
 
 struct rrbk_priv_plan {
@@ -363,6 +469,7 @@ void rrbk_priv(DataIteratorT d_A,
                       nkeys,
                       pl.tile_cols,
                       static_cast<IdxT>(pl.rows_per_part),
+                      static_cast<IdxT>(pl.n_parts),
                       partials.data());
   raft::launch_kernel({st, 0, dry_run},
                       dim3(static_cast<uint32_t>(ceildiv<IdxT>(n_out, 32))),
