@@ -2054,6 +2054,64 @@ TEST(ReduceRowsByKey, FP64ThreeLimbCarriesAndMixedReplay)
   }
 }
 
+TEST(ReduceRowsByKey, FP32C64ReplaysCancellationAcrossKeyBoundaries)
+{
+  constexpr int rows    = 262'145;
+  constexpr int columns = 64;
+  constexpr int keys    = 1'000;
+  constexpr float tiny  = std::numeric_limits<float>::denorm_min();
+  constexpr float inf   = std::numeric_limits<float>::infinity();
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle);
+  std::vector<float> values(rows * columns, 0.0f), weights(rows, 1.0f);
+  std::vector<int64_t> labels(rows, (int64_t{1} << 32) + 5);
+  std::vector<uint32_t> expected(keys * columns, 0u);
+  int first = 0;
+  int key   = 1;
+  for (int degree : {4'095, 4'096, 4'097}) {
+    std::fill_n(labels.begin() + first, degree, key);
+    const int last = first + degree - 1;
+    // A subnormal must survive cancellation across row tiles. Another one
+    // moves the second column just above the halfway point at one.
+    values[first * columns]             = 0x1p100f;
+    values[(first + 1) * columns]       = tiny;
+    values[last * columns]              = -0x1p100f;
+    values[first * columns + 1]         = 1.0f;
+    values[(first + 1) * columns + 1]   = 0x1p-24f;
+    values[last * columns + 1]          = tiny;
+    values[first * columns + 2]         = inf;
+    values[last * columns + 2]          = -inf;
+    expected[key * columns]             = std::bit_cast<uint32_t>(tiny);
+    expected[key * columns + 1]         = 0x3f800001u;
+    expected[key * columns + 2]         = 0x7fc00000u;
+    first += degree;
+    key += 2;
+  }
+  values[(rows - 1) * columns] = inf;  // Invalid 64-bit label aliases key 5 after narrowing.
+  values[3 * columns + 63]     = 0.75f;
+  weights[3]                   = 0.5f;
+
+  rmm::device_uvector<float> data(values.size(), stream), w(weights.size(), stream),
+    sums(expected.size(), stream);
+  rmm::device_uvector<int64_t> device_labels(labels.size(), stream);
+  update_device(data.data(), values.data(), values.size(), stream);
+  update_device(device_labels.data(), labels.data(), labels.size(), stream);
+  update_device(w.data(), weights.data(), weights.size(), stream);
+  std::vector<float> actual(expected.size());
+  for (bool weighted : {false, true}) {
+    const float* input_weights = weighted ? w.data() : nullptr;
+    expected[columns + 63]     = std::bit_cast<uint32_t>(weighted ? 0.375f : 0.75f);
+    reduce_rows_by_key(data.data(), columns, device_labels.data(), input_weights, nullptr,
+                       rows, columns, keys, sums.data(), stream.get());
+    update_host(actual.data(), sums.data(), actual.size(), stream);
+    resource::sync_stream(handle);
+    for (std::size_t cell = 0; cell < actual.size(); ++cell) {
+      ASSERT_EQ(std::bit_cast<uint32_t>(actual[cell]), expected[cell])
+        << "weighted=" << weighted << " cell=" << cell;
+    }
+  }
+}
+
 TEST(ReduceRowsByKey, SortedPathsIgnoreOutOfRangeLabels)
 {
   raft::resources handle;
