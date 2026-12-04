@@ -33,6 +33,27 @@ We repeated all 24 shapes initially above 1.06× upstream, rotating the upstream
 
 The largest reproducible regression is the weighted uniform FP32 case at 10,000 keys and 16 columns. Its paired medians were 129.12 µs on the fork and 27.26 µs upstream. The corresponding four-column medians were 37.57 and 19.07 µs. [All 777 medians and sample counts](results/gb300-2026-12-03/round14-rdc-recheck-all-medians.csv) · [Per-round comparisons](results/gb300-2026-12-03/round14-rdc-recheck-medians.csv) · [Raw recheck timings](results/gb300-2026-12-03/round14-rdc-recheck-samples.csv.gz)
 
+## Isolated FP32 dispatch at 1,000 keys and 16 columns
+
+**757/777 cases met the 10% upstream limit.** This build isolates the 768–1,536-key FP32 dispatch on the preceding fixed-order source. Upstream, the preceding fork and the isolated change were timed in the same sweep. The GB300 sweep collected 45,495 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round14-smallc16-medians.csv) · [All timings](results/gb300-2026-12-03/round14-smallc16-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round14-smallc16-build.zip)
+
+| Grid | Within 10% | Geometric mean time / upstream | Worst time / upstream | Historical comparison |
+|---|---:|---:|---:|---|
+| [cuML reductions](results/gb300-2026-12-03/round14-smallc16-cuml.png) | 512/512 | 0.720× | 1.091× | [Ada and GB10](results/gb300-2026-12-03/round14-smallc16-cuml-history.png) |
+| [cuVS reductions](results/gb300-2026-12-03/round14-smallc16-cuvs.png) | 220/240 | 0.687× | 3.941× | [Ada and GB10](results/gb300-2026-12-03/round14-smallc16-cuvs-history.png) |
+| [Balanced fits](results/gb300-2026-12-03/round14-smallc16-training.png) | 25/25 | 0.881× | 1.051× | [B100 and H100](results/gb300-2026-12-03/round14-smallc16-training.png) |
+
+The largest slowdown was the weighted uniform FP32 reduction at 10,000 keys and 16 columns. It took 108.6 µs versus 27.6 µs upstream.
+
+The dispatch changed four direct-reduction cases. The other 748 reductions matched the previous fork bit for bit. Times below are medians in µs per complete call. The independent rerun rotated all three builds four times and collected 80 measurements per build and shape. [Rerun samples and executable identities](results/gb300-2026-12-03/round14-smallc16-target-evidence.zip)
+
+| Distribution | Weighting | Sweep upstream | Sweep prior fork | Sweep change | Rerun upstream | Rerun prior fork | Rerun change |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Uniform | Unweighted | 35.82 | 67.90 | 48.62 | 35.46 | 68.08 | 48.78 |
+| Uniform | Weighted | 35.46 | 73.71 | 65.17 | 35.46 | 75.23 | 64.85 |
+| Zipf | Unweighted | 371.33 | 109.06 | 98.34 | 371.33 | 111.26 | 100.13 |
+| Zipf | Weighted | 371.33 | 118.40 | 107.06 | 371.36 | 119.42 | 107.02 |
+
 ## Combined 16-column FP32 and sorted-label changes
 
 **754/777 cases met the 10% upstream limit.** This build combines the sampled FP32 dispatch at 768 to 1,536 keys and 16 columns with the sorted-label correction. All timings use the original RAFT API. The GB300 sweep collected 30,330 unprofiled timings. All 752 candidate reductions matched their warm-up and final-sample fingerprints. [Case medians](results/gb300-2026-12-03/round14-medians.csv) · [All timings](results/gb300-2026-12-03/round14-timings.csv.gz) · [Compiled source and GPU telemetry](results/gb300-2026-12-03/round14-build.zip)
@@ -113,6 +134,8 @@ Five order-rotated rounds rechecked two unchanged paths that crossed 1.10× in t
 The crossed FP64 experiment varied the row count, exponents, allocator and weighting. The three experimental builds matched the exact reference on all 20 cases. At one million rows, 1,000 keys and 16 weighted uniform columns, fusing the exponent survey with scatter while retaining the original allocator took 105.5 µs. The previous fork took 191.3 µs and upstream took 66.2 µs. On the mixed-power input at the same shape the fused build took 243.6 µs, the previous fork 219.1 µs and upstream 66.1 µs. [900 samples, per-case medians, numerical checks and Systems traces](results/gb300-2026-12-03/fp64-c16-r14c-crossed-evidence.zip)
 
 ### Register-prefetched row gathers
+
+A Tensor Core experiment at 10,000 uniform keys measured the cost of summing three exact FP16 integer digits of each weighted FP32 product into FP32 partials. At 16 columns, with pregrouped contiguous inputs and no charge for constructing the index, the Tensor Core partial sums alone took 50.82 µs. The 10% budget for the entire call was 29.99 µs. At 64 columns they took 166.53 µs against an 81.80 µs budget. All 24 samples at each width exceeded the budget, and all output words matched independent CPU partial sums. A separate indexed vector-read control took 32.67 and 68.24 µs, respectively. [All 144 component timings, source, disassembly and checks](results/gb300-2026-12-03/tensor-controls14-evidence.zip)
 
 Each kernel consumed a precomputed key-to-row index and accumulated rounded q41 units. Seven versions varied the block size, vector width, lookahead or L2 prefetch. The control used direct loads. The benchmark rotated all eight arms through twenty cold-cache samples on twelve input shapes and compared the entire output after every invocation.
 
