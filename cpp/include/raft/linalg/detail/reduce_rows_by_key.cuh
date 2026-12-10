@@ -747,6 +747,7 @@ RAFT_KERNEL rrbk_csr_reduce_kernel(DataIteratorT d_A,
   const IdxT col0   = tile * (kVecs * VecLen * lc) + c * VecLen;
 
   rrbk_csr_acc_t<SumsT> acc[kVecs][VecLen] = {};
+  SumsT leading[kVecs][VecLen]{}, correction[kVecs][VecLen]{};
   for (IdxT i = r0 + r; i < r1; i += static_cast<IdxT>(lr) * kCsrRowsAhead) {
     SumsT a[kCsrRowsAhead][kVecs][VecLen];
     SumsT w[kCsrRowsAhead];
@@ -769,9 +770,37 @@ RAFT_KERNEL rrbk_csr_reduce_kernel(DataIteratorT d_A,
 #pragma unroll
         for (int cc = 0; cc < VecLen; ++cc) {
           if constexpr (std::is_same_v<SumsT, float>) {
-            acc[v][cc] += static_cast<double>(__fmul_rn(a[u][v][cc], w[u]));
+            // Neumaier compensation retains the low bits of each rounded FP32 addition.
+            const float product  = __fmul_rn(a[u][v][cc], w[u]);
+            const float prior    = leading[v][cc];
+            const float next     = __fadd_rn(prior, product);
+            const float residual = fabsf(prior) >= fabsf(product)
+                                     ? __fadd_rn(__fsub_rn(prior, next), product)
+                                     : __fadd_rn(__fsub_rn(product, next), prior);
+            leading[v][cc]       = next;
+            correction[v][cc]    = __fadd_rn(correction[v][cc], residual);
           } else {
             acc[v][cc] = rrbk_fma(a[u][v][cc], w[u], acc[v][cc]);
+          }
+        }
+      }
+    }
+  }
+  if constexpr (std::is_same_v<SumsT, float>) {
+    for (int v = 0; v < kVecs; ++v) {
+      for (int cc = 0; cc < VecLen; ++cc) {
+        if (isfinite(leading[v][cc]) && isfinite(correction[v][cc])) {
+          acc[v][cc] = static_cast<double>(leading[v][cc]) + static_cast<double>(correction[v][cc]);
+        } else {
+          // FP32 can overflow before later terms cancel. Replay only this lane's column
+          // in its original row order, with enough exponent range for every finite chunk.
+          const IdxT col = col0 + v * VecLen * lc + cc;
+          if (col < ncols) {
+            for (IdxT i = r0 + r; i < r1; i += lr) {
+              const IdxT row = d_row_ids[i];
+              acc[v][cc] += static_cast<double>(__fmul_rn(static_cast<float>(d_A[row * lda + col]),
+                                                          rrbk_weight<SumsT>(d_weights, row)));
+            }
           }
         }
       }

@@ -819,6 +819,46 @@ TEST(ReduceRowsByKey, SortedFloatKeepsWidePartialsAcrossBatches)
   }
 }
 
+TEST(ReduceRowsByKey, SortedRowsRetainCorrectionsAndReplayOverflow)
+{
+  constexpr int rows = 2048, keys = 1000, columns = 64;
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle);
+  auto labels       = thrust::make_constant_iterator(0);
+  std::vector<float> weights(rows, 1.0f);
+  weights[1] = 0.5f;
+  rmm::device_uvector<float> device_weights(rows, stream), sums(keys * columns, stream);
+  raft::update_device(device_weights.data(), weights.data(), weights.size(), stream);
+  for (const int stride : {columns, columns + 3}) {
+    std::vector<float> input(rows * stride, 0.0f);
+    input[0]          = 0x1p70f;
+    input[stride]     = 2.0f;
+    input[2 * stride] = -0x1p70f;
+    input[1] = input[stride + 1] = FLT_MAX;
+    input[2 * stride + 1]        = -FLT_MAX;
+    rmm::device_uvector<float> data(input.size(), stream);
+    raft::update_device(data.data(), input.data(), input.size(), stream);
+    for (bool weighted : {false, true}) {
+      reduce_rows_by_key(data.data(),
+                         stride,
+                         labels,
+                         weighted ? device_weights.data() : nullptr,
+                         nullptr,
+                         rows,
+                         columns,
+                         keys,
+                         sums.data(),
+                         stream.get(),
+                         true);
+      float output[2]{};
+      raft::update_host(output, sums.data(), 2, stream);
+      resource::sync_stream(handle);
+      EXPECT_EQ(output[0], weighted ? 1.0f : 2.0f);
+      EXPECT_EQ(output[1], weighted ? 0.5f * FLT_MAX : FLT_MAX);
+    }
+  }
+}
+
 TEST(ReduceRowsByKey, OutputExtentWidensBeforeMultiplication)
 {
   EXPECT_EQ(detail::rrbk_output_bytes<float>(int32_t{50'000}, int32_t{50'000}), 10'000'000'000ULL);
