@@ -549,7 +549,7 @@ void rrbk_bins(DataIteratorT d_A,
                bool reset_sums,
                rrbk_bins_plan pl)
 {
-  const IdxT n_acc      = nkeys * pl.nbins * ncols;
+  const IdxT n_acc = nkeys * pl.nbins * ncols;
   // Keep NaN and infinity flags outside the signed bins so all bin words use the same carry rule.
   const auto flag_bytes = sizeof(unsigned) * nkeys * ncols;
   const auto bytes      = sizeof(unsigned long long) * n_acc + flag_bytes;
@@ -869,11 +869,7 @@ RAFT_KERNEL rrbk_csr_reduce_kernel(DataIteratorT d_A,
   if (lane == 0) { counters[key * n_tiles + tile] = 0; }
 }
 
-template <int VecLen,
-          typename DataIteratorT,
-          typename WeightT,
-          typename SumsT,
-          typename IdxT>
+template <int VecLen, typename DataIteratorT, typename WeightT, typename SumsT, typename IdxT>
 void rrbk_csr_launch(DataIteratorT d_A,
                      IdxT lda,
                      const WeightT* d_weights,
@@ -978,8 +974,8 @@ void rrbk_csr(DataIteratorT d_A,
     vectorized = ncols % kValuesPerLane == 0 && lda % kValuesPerLane == 0 &&
                  raft::is_aligned(d_A, kCsrLaneBytes) && raft::is_aligned(d_sums, kCsrLaneBytes);
   }
-  const IdxT lanes_needed    = ceildiv<IdxT>(ncols, kValuesPerLane);
-  int lc                     = 1;
+  const IdxT lanes_needed = ceildiv<IdxT>(ncols, kValuesPerLane);
+  int lc                  = 1;
   while (lc < WarpSize && lc < lanes_needed) {
     lc *= 2;
   }
