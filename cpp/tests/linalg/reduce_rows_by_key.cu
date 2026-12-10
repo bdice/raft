@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include "../core/test_memory_resource.hpp"
 #include "../test_utils.cuh"
 
 #include <raft/core/resource/cuda_stream.hpp>
@@ -734,6 +735,21 @@ TEST(ReduceRowsByKey, ShortGroupsAvoidIntermediateOverflow)
   raft::update_host(&actual, sums.data(), 1, stream);
   resource::sync_stream(handle);
   EXPECT_EQ(actual, 0.0f);
+}
+
+TEST(ReduceRowsByKey, SortScratchHonorsConfiguredPool)
+{
+  int device;
+  RAFT_CUDA_TRY(cudaGetDevice(&device));
+  auto restore = raft::test::install_pool_device_resource(device);
+  raft::resources handle;
+  auto stream = resource::get_cuda_stream(handle);
+  // The installed pool is capped at 2 MiB. A larger request must reach that pool.
+  EXPECT_THROW(detail::rrbk_scratch_buffer(3 * 1024 * 1024, stream, true), rmm::bad_alloc);
+  detail::rrbk_scratch_buffer scratch(1536 * 1024, stream, true);
+  EXPECT_FALSE(scratch.uses_async_default_pool());
+  RAFT_CUDA_TRY(cudaMemsetAsync(scratch.data(), 0, 1536 * 1024, stream));
+  resource::sync_stream(handle);
 }
 
 TEST(ReduceRowsByKey, OutputExtentWidensBeforeMultiplication)

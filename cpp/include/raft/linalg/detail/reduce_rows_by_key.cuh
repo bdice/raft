@@ -7,6 +7,7 @@
 
 #include <raft/core/detail/macros.hpp>
 #include <raft/core/error.hpp>
+#include <raft/linalg/detail/reduce_rows_by_key_scratch.cuh>
 #include <raft/util/cuda_utils.cuh>
 #include <raft/util/cudart_utils.hpp>
 #include <raft/util/kernel_launch.hpp>
@@ -1041,7 +1042,7 @@ void rrbk_csr(DataIteratorT d_A,
   const auto partials_offset = reserve(sizeof(SumsT) * max_parts * ncols);
   const auto counters_offset = reserve(sizeof(unsigned) * nkeys * n_tiles);
   const auto tmp_offset      = reserve(std::max(sort_bytes, scan_bytes));
-  rmm::device_buffer storage(scratch_bytes, st);
+  rrbk_scratch_buffer storage(scratch_bytes, st, !dry_run);
   auto* scratch     = static_cast<char*>(storage.data());
   auto* keys        = reinterpret_cast<KeyT*>(scratch + keys_offset);
   auto* keys_alt    = reinterpret_cast<KeyT*>(scratch + keys_alt_offset);
