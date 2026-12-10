@@ -1053,7 +1053,8 @@ void rrbk_csr(DataIteratorT d_A,
     vectorized = ncols % kVecLen == 0 && lda % kVecLen == 0 && raft::is_aligned(d_A, 16) &&
                  raft::is_aligned(d_sums, 16);
   }
-  const bool narrow_rows     = ncols * sizeof(SumsT) < 32 * WarpSize;
+  // FP64 accumulators double the register cost per input column for FP32.
+  const bool narrow_rows = std::is_same_v<SumsT, float> || ncols * sizeof(SumsT) < 32 * WarpSize;
   const IdxT values_per_lane = (narrow_rows ? 16 : 32) / sizeof(SumsT);
   const IdxT lanes_needed    = ceildiv<IdxT>(ncols, values_per_lane);
   int lc                     = 1;
