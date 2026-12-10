@@ -1549,147 +1549,53 @@ void rrbk_csr(DataIteratorT d_A,
   }
 }
 
-// Short unweighted reductions use a shared list of matching rows for each key pair.
-constexpr int kListedKeys        = 2;
-constexpr int kListedWarpsPerKey = 4;
-constexpr int kListedWarps       = kListedKeys * kListedWarpsPerKey;
-constexpr int kListedThreads     = kListedWarps * WarpSize;
-constexpr int kListedVector      = 4;
-constexpr int kListedTileRows    = 4096;
-constexpr int kListedRowsPerWarp = kListedTileRows / kListedWarps;
-constexpr int kListedAhead       = 4;
-
-template <int ColumnLanes,
-          bool Vectorized,
-          typename DataIteratorT,
-          typename KeysIteratorT,
-          typename IdxT>
-RAFT_KERNEL rrbk_short_listed_kernel(DataIteratorT data,
+// Each warp filters 32 consecutive labels with a ballot. All lanes then read
+// consecutive columns of each matching row. Fixed warp ownership and a final
+// eight-way tree give the same accumulation order on every GPU.
+template <int V, typename DataIteratorT, typename KeysIteratorT, typename IdxT>
+RAFT_KERNEL rrbk_short_ballot_kernel(DataIteratorT data,
                                      IdxT ld,
                                      KeysIteratorT labels,
                                      IdxT rows,
                                      IdxT columns,
-                                     IdxT keys,
-                                     float* sums)
+                                     float* sums,
+                                     bool reset)
 {
-  // A warp stores the first key from the front and the second from the back.
-  // Each input row matches at most one key, so the lists cannot overlap.
-  __shared__ uint16_t lists[kListedWarps][kListedRowsPerWarp];
-  __shared__ uint16_t counts[kListedWarps][2];
-  __shared__ double warp_sums[kListedWarps][kListedVector][ColumnLanes];
-  __shared__ bool warp_present[kListedWarps];
-  const int warp             = threadIdx.x / WarpSize;
-  const int lane             = laneId();
-  const uint32_t prior_lanes = (1u << lane) - 1u;
-  const IdxT first_key       = static_cast<IdxT>(blockIdx.y) * 2;
-  const int key_slot         = warp / kListedWarpsPerKey;
-  const int row_warp         = warp % kListedWarpsPerKey;
-  const IdxT key             = first_key + key_slot;
-  const int row_group        = lane / ColumnLanes;
-  constexpr int row_groups   = WarpSize / ColumnLanes;
-  const int col_lane         = lane % ColumnLanes;
-  constexpr int column_tile  = ColumnLanes * kListedVector;
-  const IdxT column = static_cast<IdxT>(blockIdx.x) * column_tile + col_lane * kListedVector;
-  // Accumulate finite FP32 terms in FP64 so intermediate sums cannot overflow.
-  double acc[2][kListedVector]{};
-  bool any_match = false;
-
-  for (IdxT tile = 0; tile < rows; tile += kListedTileRows) {
-    int left_count           = 0;
-    int right_count          = 0;
-    const int warp_row_start = warp * kListedRowsPerWarp;
-    for (int base = 0; base < kListedRowsPerWarp; base += WarpSize) {
-      const int in_tile         = warp_row_start + base + lane;
-      const IdxT row            = tile + in_tile;
-      const bool valid          = row < rows;
-      const auto label          = valid ? static_cast<uint64_t>(labels[row]) : 0;
-      const bool left           = valid && label == first_key;
-      const bool right          = valid && label == first_key + 1;
-      const uint32_t left_mask  = __ballot_sync(0xffffffffu, left);
-      const uint32_t right_mask = __ballot_sync(0xffffffffu, right);
-      if (left) {
-        lists[warp][left_count + __popc(left_mask & prior_lanes)] = static_cast<uint16_t>(in_tile);
-      }
-      if (right) {
-        const int position = right_count + __popc(right_mask & prior_lanes);
-        lists[warp][kListedRowsPerWarp - 1 - position] = static_cast<uint16_t>(in_tile);
-      }
-      left_count += __popc(left_mask);
-      right_count += __popc(right_mask);
-    }
-    if (lane == 0) {
-      counts[warp][0] = left_count;
-      counts[warp][1] = right_count;
-    }
-    __syncthreads();
-
-    if (key < keys) {
-      // List stripes and increasing ranks fix the arithmetic order even if a
-      // tile is entirely one key. Subwarps gather concurrently from compact lists.
-      for (int input_warp = row_warp; input_warp < kListedWarps; input_warp += kListedWarpsPerKey) {
-        const int count = counts[input_warp][key_slot];
-        any_match |= count != 0;
-        for (int position = row_group; position < count; position += row_groups * kListedAhead) {
-          float values[kListedAhead][kListedVector];
-          bool has_row[kListedAhead];
+  constexpr int warps = 8;
+  __shared__ double partial[V][warps][WarpSize];
+  const int warp = threadIdx.x / WarpSize, lane = threadIdx.x % WarpSize;
+  const IdxT key = blockIdx.y;
+  const IdxT col = (static_cast<IdxT>(blockIdx.x) * WarpSize + lane) * V;
+  double sum[V]{};
+  bool found = false;
+  for (IdxT base = warp * WarpSize; base < rows; base += warps * WarpSize) {
+    const IdxT row   = base + lane;
+    unsigned matches = __ballot_sync(
+      0xffffffffu, row < rows && static_cast<uint64_t>(labels[row]) == static_cast<uint64_t>(key));
+    found |= matches != 0;
+    while (matches) {
+      const IdxT matched_row = base + __ffs(matches) - 1;
+      matches &= matches - 1;
+      float values[V];
+      rrbk_load<V>(data, matched_row * ld + col, col < columns, values);
 #pragma unroll
-          for (int u = 0; u < kListedAhead; ++u) {
-            const int rank = position + u * row_groups;
-            has_row[u]     = rank < count;
-            if (!has_row[u]) { continue; }
-            const int slot   = key_slot == 0 ? rank : kListedRowsPerWarp - 1 - rank;
-            const IdxT row   = tile + lists[input_warp][slot];
-            const IdxT index = row * ld + column;
-            if constexpr (Vectorized) {
-              rrbk_load<kListedVector>(data, index, column < columns, values[u]);
-            } else {
-#pragma unroll
-              for (int c = 0; c < kListedVector; ++c) {
-                values[u][c] = column + c < columns ? static_cast<float>(data[index + c]) : 0.0f;
-              }
-            }
-          }
-#pragma unroll
-          for (int u = 0; u < kListedAhead; ++u) {
-            if (!has_row[u]) { continue; }
-#pragma unroll
-            for (int c = 0; c < kListedVector; ++c) {
-              acc[u % 2][c] = __dadd_rn(acc[u % 2][c], values[u][c]);
-            }
-          }
-        }
+      for (int c = 0; c < V; ++c) {
+        sum[c] = __dadd_rn(sum[c], static_cast<double>(values[c]));
       }
     }
-    // No warp may overwrite the shared lists until every subgroup is done.
-    if (tile + kListedTileRows < rows) { __syncthreads(); }
-  }
-
-#pragma unroll
-  for (int c = 0; c < kListedVector; ++c) {
-    double total = __dadd_rn(acc[0][c], acc[1][c]);
-#pragma unroll
-    for (int delta = WarpSize / 2; delta >= ColumnLanes; delta /= 2) {
-      total = __dadd_rn(total, __shfl_down_sync(0xffffffffu, total, delta));
-    }
-    if (row_group == 0) { warp_sums[warp][c][col_lane] = total; }
-  }
-  if (lane == 0) { warp_present[warp] = any_match; }
-  __syncthreads();
-  if (key >= keys || row_warp != 0 || row_group != 0) { return; }
-  const int first = key_slot * kListedWarpsPerKey;
-  if (!(warp_present[first] || warp_present[first + 1] || warp_present[first + 2] ||
-        warp_present[first + 3])) {
-    return;
   }
 #pragma unroll
-  for (int c = 0; c < kListedVector; ++c) {
-    if (column + c < columns) {
-      const double a = __dadd_rn(warp_sums[first][c][col_lane], warp_sums[first + 1][c][col_lane]);
-      const double b =
-        __dadd_rn(warp_sums[first + 2][c][col_lane], warp_sums[first + 3][c][col_lane]);
-      const IdxT out = key * columns + column + c;
-      sums[out]      = __double2float_rn(__dadd_rn(sums[out], __dadd_rn(a, b)));
-    }
+  for (int c = 0; c < V; ++c) {
+    partial[c][warp][lane] = sum[c];
+  }
+  const bool any = __syncthreads_or(found);
+  if (warp != 0 || col >= columns || (!reset && !any)) { return; }
+#pragma unroll
+  for (int c = 0; c < V; ++c) {
+    auto pairs = [&](int w) { return __dadd_rn(partial[c][w][lane], partial[c][w + 1][lane]); };
+    const double total = __dadd_rn(__dadd_rn(pairs(0), pairs(2)), __dadd_rn(pairs(4), pairs(6)));
+    const IdxT pos     = key * columns + col + c;
+    sums[pos] = __double2float_rn(__dadd_rn(reset ? 0.0 : static_cast<double>(sums[pos]), total));
   }
 }
 
@@ -1698,7 +1604,7 @@ template <typename DataIteratorT,
           typename WeightT,
           typename SumsT,
           typename IdxT>
-bool rrbk_try_short_listed(DataIteratorT data,
+bool rrbk_try_short_ballot(DataIteratorT data,
                            IdxT ld,
                            KeysIteratorT labels,
                            const WeightT* weights,
@@ -1707,53 +1613,49 @@ bool rrbk_try_short_listed(DataIteratorT data,
                            IdxT keys,
                            SumsT* sums,
                            cudaStream_t stream,
-                           bool dry_run)
+                           bool dry_run,
+                           bool reset)
 {
-  if constexpr (!std::is_same_v<SumsT, float>) {
-    return false;
-  } else {
-    // Bound the number of repeated scans of the label array.
-    if (weights != nullptr || rows <= 4096 || rows > 65536 || columns < 128 || columns > 4096 ||
-        keys < 16 || keys > 256 || rows * keys > 4 * 1024 * 1024) {
+  if constexpr (std::is_same_v<SumsT, float>) {
+    if (weights || rows < 128 || rows > 65536 || columns < 32 || columns > 4096 || keys < 16 ||
+        keys > 512 || rows * keys > 4 * 1024 * 1024) {
       return false;
     }
-    auto launch_listed = [&](auto lanes, auto aligned) {
-      constexpr int column_lanes = decltype(lanes)::value;
-      constexpr int tile         = column_lanes * kListedVector;
+    // Cap repeated label scans. The work within a key is independent of vector alignment.
+    auto launch = [&](auto vec, auto stride) {
+      using Index     = decltype(stride);
+      constexpr int V = decltype(vec)::value;
       raft::launch_kernel({stream, 0, dry_run},
-                          dim3(static_cast<uint32_t>(ceildiv<IdxT>(columns, tile)),
-                               static_cast<uint32_t>(ceildiv<IdxT>(keys, 2))),
-                          dim3(kListedThreads),
-                          rrbk_short_listed_kernel<column_lanes,
-                                                   decltype(aligned)::value,
-                                                   DataIteratorT,
-                                                   KeysIteratorT,
-                                                   IdxT>,
+                          dim3(static_cast<unsigned>(ceildiv<IdxT>(columns, WarpSize * V)),
+                               static_cast<unsigned>(keys)),
+                          dim3(8 * WarpSize),
+                          rrbk_short_ballot_kernel<V, DataIteratorT, KeysIteratorT, Index>,
                           data,
-                          ld,
+                          stride,
                           labels,
-                          rows,
-                          columns,
-                          keys,
-                          sums);
+                          static_cast<Index>(rows),
+                          static_cast<Index>(columns),
+                          sums,
+                          reset);
     };
-    auto dispatch = [&](auto aligned) {
-      if (columns <= 256) {
-        launch_listed(std::integral_constant<int, 8>{}, aligned);
-      } else {
-        launch_listed(std::integral_constant<int, 16>{}, aligned);
+    auto select_vector_width = [&](auto stride) {
+      if constexpr (std::is_same_v<DataIteratorT, const float*> ||
+                    std::is_same_v<DataIteratorT, float*>) {
+        if (columns >= 64 && columns % 4 == 0 && ld % 4 == 0 && raft::is_aligned(data, 16)) {
+          launch(std::integral_constant<int, 4>{}, stride);
+          return;
+        }
       }
+      launch(std::integral_constant<int, 1>{}, stride);
     };
-    if constexpr (std::is_same_v<DataIteratorT, const float*> ||
-                  std::is_same_v<DataIteratorT, float*>) {
-      if (columns % 4 == 0 && ld % 4 == 0 && raft::is_aligned(data, 16)) {
-        dispatch(std::true_type{});
-        return true;
-      }
+    if (ld >= columns && static_cast<uint64_t>(ld) <= (uint64_t{1} << 30) / rows) {
+      select_vector_width(static_cast<int>(ld));
+    } else {
+      select_vector_width(static_cast<int64_t>(ld));
     }
-    dispatch(std::false_type{});
     return true;
   }
+  return false;
 }
 
 // ---------------------------------------------------------------- dispatch
@@ -1782,9 +1684,8 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
   if (nrows <= 0 || ncols <= 0 || nkeys <= 0) { return; }
   RAFT_EXPECTS(static_cast<uint64_t>(nkeys) <= std::numeric_limits<uint32_t>::max(),
                "Too many keys");
-  // IdxT may be unsigned or 32-bit; all paths index with int64_t.
+  // Normalize the public extents before selecting a bounded 32-bit or a wide kernel.
   const int64_t m = nrows, n = ncols, k = nkeys, ld = lda;
-  if (rrbk_try_short_listed(d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run)) { return; }
   // On wide FP32 input, a column-tiled private reduction rereads keys and weights
   // for each tile. The sorted row path amortizes the sort over the full matrix.
   const bool wide_float = std::is_same_v<SumsT, float> && m >= 65'536 && n >= 512 && k <= 128;
@@ -1889,6 +1790,19 @@ void reduce_rows_by_key(const DataIteratorT d_A,
     "weight precision, we throw an error here.");
 
   const auto output_bytes = reset_sums ? rrbk_output_bytes<SumsT>(ncols, nkeys) : 0;
+  if (rrbk_try_short_ballot(d_A,
+                            int64_t(lda),
+                            d_keys,
+                            d_weights,
+                            int64_t(nrows),
+                            int64_t(ncols),
+                            int64_t(nkeys),
+                            d_sums,
+                            stream,
+                            dry_run,
+                            reset_sums)) {
+    return;
+  }
   if (output_bytes && !dry_run) { RAFT_CUDA_TRY(cudaMemsetAsync(d_sums, 0, output_bytes, stream)); }
 
   (void)d_keys_char;
