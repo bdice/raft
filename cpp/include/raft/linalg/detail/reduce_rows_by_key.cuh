@@ -1789,7 +1789,23 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
   // for each tile. The sorted row path amortizes the sort over the full matrix.
   const bool wide_float = std::is_same_v<SumsT, float> && m >= 65'536 && n >= 512 && k <= 128;
   if (!wide_float && rrbk_make_priv_plan<SumsT>(m, n, k).ok) {
-    rrbk_priv(d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run, reset_sums);
+    // Use 32-bit addressing when the inputs and all ordered partials fit.
+    constexpr int64_t limit = int64_t{1} << 30;
+    if (m < limit && ld > 0 && ld <= limit / m && n <= limit / k / kPrivMaxParts) {
+      rrbk_priv(d_A,
+                static_cast<int>(ld),
+                d_keys,
+                d_weights,
+                static_cast<int>(m),
+                static_cast<int>(n),
+                static_cast<int>(k),
+                d_sums,
+                st,
+                dry_run,
+                reset_sums);
+    } else {
+      rrbk_priv(d_A, ld, d_keys, d_weights, m, n, k, d_sums, st, dry_run, reset_sums);
+    }
     return;
   }
   if constexpr (std::is_same_v<SumsT, float>) {
