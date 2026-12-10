@@ -510,6 +510,39 @@ TEST(ReduceRowsByKey, InfWithOverflowingFiniteSum)
   EXPECT_EQ(out, std::numeric_limits<float>::infinity());
 }
 
+TEST(ReduceRowsByKey, ExactBinsRoundAfterAddingPriorOutput)
+{
+  constexpr int nkeys = 10000;
+  const float maximum = std::numeric_limits<float>::max();
+  const std::vector<float> inputs{maximum, maximum, 0x1p-24f, 0x1p-54f};
+  const std::vector<int> labels{0, 0, 1, 1};
+  std::vector<float> initial(nkeys, -0.0f);
+  initial[0] = -maximum;
+  initial[1] = 1.0f;
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle);
+  rmm::device_uvector<float> data(inputs.size(), stream), sums(nkeys, stream);
+  rmm::device_uvector<int> keys(labels.size(), stream);
+  raft::update_device(keys.data(), labels.data(), labels.size(), stream);
+  raft::update_device(data.data(), inputs.data(), inputs.size(), stream);
+  raft::update_device(sums.data(), initial.data(), initial.size(), stream);
+  reduce_rows_by_key(data.data(),
+                     1,
+                     keys.data(),
+                     static_cast<char*>(nullptr),
+                     int(inputs.size()),
+                     1,
+                     nkeys,
+                     sums.data(),
+                     stream.get(),
+                     false);
+  float result[2];
+  raft::update_host(result, sums.data(), 2, stream);
+  resource::sync_stream(handle);
+  EXPECT_EQ(result[0], maximum);
+  EXPECT_EQ(result[1], std::nextafter(1.0f, 2.0f));
+}
+
 TEST(ReduceRowsByKey, ExactBinsRoundingAndNaNs)
 {
   raft::resources handle;
@@ -592,7 +625,7 @@ TEST(ReduceRowsByKeyDryRun, Allocations)
   }
 }
 
-TEST(ReduceRowsByKey, ShortGroupedRowsPreserveEmptyKeysAcrossTiles)
+TEST(ReduceRowsByKey, ShortRowListsPreserveEmptyKeysAcrossTiles)
 {
   raft::resources handle;
   auto stream             = resource::get_cuda_stream(handle);
@@ -640,6 +673,41 @@ TEST(ReduceRowsByKey, ShortGroupedRowsPreserveEmptyKeysAcrossTiles)
   }
 }
 
+TEST(ReduceRowsByKey, ShortRowListsAvoidIntermediateOverflow)
+{
+  constexpr int rows = 8192, columns = 128, keys = 16;
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle);
+  std::vector<int> labels(rows, 0);
+  std::vector<float> input(rows * columns, 0.0f);
+  // The fixed row stripes place the two positive terms in the same local accumulator.
+  const float maximum = std::numeric_limits<float>::max();
+  for (int row : {0, 8}) {
+    input[row * columns] = maximum;
+  }
+  for (int row : {4, 12}) {
+    input[row * columns] = -maximum;
+  }
+  rmm::device_uvector<int> d_labels(rows, stream);
+  rmm::device_uvector<float> data(input.size(), stream), sums(keys * columns, stream);
+  raft::update_device(d_labels.data(), labels.data(), labels.size(), stream);
+  raft::update_device(data.data(), input.data(), input.size(), stream);
+  reduce_rows_by_key(data.data(),
+                     columns,
+                     d_labels.data(),
+                     static_cast<char*>(nullptr),
+                     rows,
+                     columns,
+                     keys,
+                     sums.data(),
+                     stream.get(),
+                     true);
+  float actual{};
+  raft::update_host(&actual, sums.data(), 1, stream);
+  resource::sync_stream(handle);
+  EXPECT_EQ(actual, 0.0f);
+}
+
 TEST(ReduceRowsByKey, OutputExtentWidensBeforeMultiplication)
 {
   EXPECT_EQ(detail::rrbk_output_bytes<float>(int32_t{50'000}, int32_t{50'000}), 10'000'000'000ULL);
@@ -672,8 +740,16 @@ TEST(ReduceRowsByKey, DenseReductionsPreserveUnobservedOutputBits)
     rmm::device_uvector<float> data(input.size(), stream), sums(initial.size(), stream);
     raft::update_device(data.data(), input.data(), input.size(), stream);
     raft::update_device(sums.data(), initial.data(), initial.size(), stream);
-    reduce_rows_by_key(data.data(), columns, device_labels.data(), static_cast<char*>(nullptr),
-                       rows, columns, keys, sums.data(), stream.get(), false);
+    reduce_rows_by_key(data.data(),
+                       columns,
+                       device_labels.data(),
+                       static_cast<char*>(nullptr),
+                       rows,
+                       columns,
+                       keys,
+                       sums.data(),
+                       stream.get(),
+                       false);
     std::vector<float> actual(initial.size());
     raft::update_host(actual.data(), sums.data(), actual.size(), stream);
     resource::sync_stream(handle);
@@ -688,7 +764,7 @@ TEST(ReduceRowsByKey, DenseReductionsPreserveUnobservedOutputBits)
 TEST(ReduceRowsByKey, SortedPathsIgnoreOutOfRangeLabels)
 {
   raft::resources handle;
-  auto stream = resource::get_cuda_stream(handle);
+  auto stream               = resource::get_cuda_stream(handle);
   constexpr int64_t columns = 4;
   for (int64_t key_count : {4, 5}) {
     for (bool empty : {false, true}) {
@@ -713,17 +789,33 @@ TEST(ReduceRowsByKey, SortedPathsIgnoreOutOfRangeLabels)
       for (bool segmented : {true, false}) {
         RAFT_CUDA_TRY(cudaMemsetAsync(sums.data(), 0, sums.size() * sizeof(float), stream.get()));
         if (segmented) {
-          detail::rrbk_seg(values.data(), columns, keys.data(), weights, rows, columns, key_count,
-                           sums.data(), stream.get(), false);
+          detail::rrbk_seg(values.data(),
+                           columns,
+                           keys.data(),
+                           weights,
+                           rows,
+                           columns,
+                           key_count,
+                           sums.data(),
+                           stream.get(),
+                           false);
         } else {
-          detail::rrbk_csr(values.data(), columns, keys.data(), weights, rows, columns, key_count,
-                           sums.data(), stream.get(), false);
+          detail::rrbk_csr(values.data(),
+                           columns,
+                           keys.data(),
+                           weights,
+                           rows,
+                           columns,
+                           key_count,
+                           sums.data(),
+                           stream.get(),
+                           false);
         }
         std::vector<float> actual(expected.size());
         raft::update_host(actual.data(), sums.data(), actual.size(), stream);
         resource::sync_stream(handle);
-        EXPECT_EQ(expected, actual) << "keys=" << key_count << " empty=" << empty
-                                    << " segmented=" << segmented;
+        EXPECT_EQ(expected, actual)
+          << "keys=" << key_count << " empty=" << empty << " segmented=" << segmented;
       }
     }
   }
