@@ -793,8 +793,9 @@ TEST(ReduceRowsByKey, SortedRowsIgnoreOutOfRangeLabels)
 {
   raft::resources handle;
   auto stream               = resource::get_cuda_stream(handle);
-  constexpr int64_t columns = 4;
-  for (int64_t key_count : {4, 5}) {
+  constexpr int64_t columns = 17;
+  // The largest compact sentinel fits in uint16_t; the next shape needs wide keys.
+  for (int64_t key_count : {65535, 65536}) {
     for (bool empty : {false, true}) {
       std::vector<int64_t> labels = {-1, key_count, (int64_t{1} << 32) + 1, key_count + 1};
       if (!empty) { labels.insert(labels.end(), {0, 1, key_count - 1, 1}); }
@@ -813,18 +814,16 @@ TEST(ReduceRowsByKey, SortedRowsIgnoreOutOfRangeLabels)
       rmm::device_uvector<int64_t> keys(labels.size(), stream);
       raft::update_device(values.data(), input.data(), input.size(), stream);
       raft::update_device(keys.data(), labels.data(), labels.size(), stream);
-      const float* weights = nullptr;
-      RAFT_CUDA_TRY(cudaMemsetAsync(sums.data(), 0, sums.size() * sizeof(float), stream.get()));
-      detail::rrbk_csr(values.data(),
-                       columns,
-                       keys.data(),
-                       weights,
-                       rows,
-                       columns,
-                       key_count,
-                       sums.data(),
-                       stream.get(),
-                       false);
+      reduce_rows_by_key(values.data(),
+                         columns,
+                         keys.data(),
+                         static_cast<char*>(nullptr),
+                         rows,
+                         columns,
+                         key_count,
+                         sums.data(),
+                         stream.get(),
+                         true);
       std::vector<float> actual(expected.size());
       raft::update_host(actual.data(), sums.data(), actual.size(), stream);
       resource::sync_stream(handle);
