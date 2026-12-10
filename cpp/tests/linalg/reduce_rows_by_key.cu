@@ -656,6 +656,10 @@ TEST(ReduceRowsByKey, ShortGroupsPreserveEmptyKeysAcrossTiles)
         expected[labels[row] * columns + col] += value;
       }
     }
+    // Preserve the caller's NaN payload for an occupied key and an empty key.
+    for (const int key : {1, 2}) {
+      initial[key * columns] = expected[key * columns] = std::bit_cast<float>(uint32_t{0x7fc12345});
+    }
     rmm::device_uvector<float> data(input.size(), stream), sums(initial.size(), stream);
     raft::update_device(data.data(), input.data(), input.size(), stream);
     std::vector<float> actual(initial.size());
@@ -724,6 +728,9 @@ TEST(ReduceRowsByKey, ShortGroupsAvoidIntermediateOverflow)
   for (int row : {4, 12}) {
     input[row * columns] = -maximum;
   }
+  input[1]           = std::bit_cast<float>(uint32_t{0x7fc12345});
+  input[2]           = std::numeric_limits<float>::infinity();
+  input[columns + 2] = -std::numeric_limits<float>::infinity();
   rmm::device_uvector<int> d_labels(rows, stream);
   rmm::device_uvector<float> data(input.size(), stream), sums(keys * columns, stream);
   raft::update_device(d_labels.data(), labels.data(), labels.size(), stream);
@@ -738,10 +745,12 @@ TEST(ReduceRowsByKey, ShortGroupsAvoidIntermediateOverflow)
                      sums.data(),
                      stream.get(),
                      true);
-  float actual{};
-  raft::update_host(&actual, sums.data(), 1, stream);
+  float actual[3]{};
+  raft::update_host(actual, sums.data(), 3, stream);
   resource::sync_stream(handle);
-  EXPECT_EQ(actual, 0.0f);
+  EXPECT_EQ(actual[0], 0.0f);
+  EXPECT_EQ(std::bit_cast<uint32_t>(actual[1]), 0x7fc00000u);
+  EXPECT_EQ(std::bit_cast<uint32_t>(actual[2]), 0x7fc00000u);
 }
 
 TEST(ReduceRowsByKey, SortScratchHonorsConfiguredPool)

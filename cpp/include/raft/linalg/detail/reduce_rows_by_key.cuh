@@ -684,7 +684,7 @@ template <class T>
 using rrbk_csr_acc_t = std::conditional_t<std::is_same_v<T, float>, double, T>;
 
 // Arithmetic NaN payloads vary across GPU architectures. Use one encoding for new NaNs.
-DI float rrbk_csr_round_float(double value)
+DI float rrbk_round_float(double value)
 {
   return isnan(value) ? __uint_as_float(0x7fc00000u) : __double2float_rn(value);
 }
@@ -801,7 +801,7 @@ RAFT_KERNEL rrbk_csr_reduce_kernel(DataIteratorT d_A,
             if (batch_sums) {
               batch_sums[out] += acc[v][cc];
             } else {
-              d_sums[out] = rrbk_csr_round_float(static_cast<double>(d_sums[out]) + acc[v][cc]);
+              d_sums[out] = rrbk_round_float(static_cast<double>(d_sums[out]) + acc[v][cc]);
             }
           } else {
             d_sums[out] += acc[v][cc];
@@ -1105,7 +1105,7 @@ void rrbk_csr(DataIteratorT d_A,
                         batch_sums.data(),
                         d_sums,
                         [] __device__(float prior, double sum) {
-                          return isnan(prior) ? prior : rrbk_csr_round_float(sum);
+                          return isnan(prior) ? prior : rrbk_round_float(sum);
                         });
     }
   }
@@ -1157,7 +1157,9 @@ RAFT_KERNEL rrbk_short_ballot_kernel(DataIteratorT data,
     auto pairs = [&](int w) { return __dadd_rn(partial[c][w][lane], partial[c][w + 1][lane]); };
     const double total = __dadd_rn(__dadd_rn(pairs(0), pairs(2)), __dadd_rn(pairs(4), pairs(6)));
     const IdxT pos     = key * columns + col + c;
-    sums[pos] = __double2float_rn(__dadd_rn(reset ? 0.0 : static_cast<double>(sums[pos]), total));
+    const float prior  = reset ? 0.0f : sums[pos];
+    sums[pos] =
+      isnan(prior) ? prior : rrbk_round_float(__dadd_rn(static_cast<double>(prior), total));
   }
 }
 
