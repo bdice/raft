@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -509,6 +510,55 @@ TEST(ReduceRowsByKey, InfWithOverflowingFiniteSum)
   EXPECT_EQ(out, std::numeric_limits<float>::infinity());
 }
 
+TEST(ReduceRowsByKey, ExactBinsRoundingAndNaNs)
+{
+  raft::resources handle;
+  auto stream                      = resource::get_cuda_stream(handle).get();
+  constexpr int nkeys              = 10000;
+  constexpr int ncols              = 1;
+  const float infinity             = std::numeric_limits<float>::infinity();
+  const float smallest             = std::numeric_limits<float>::denorm_min();
+  const std::vector<float> input   = {1.0f,
+                                      0x1p-24f,
+                                      0x1p-54f,
+                                      -1.0f,
+                                      -0x1p-24f,
+                                      -0x1p-54f,
+                                      1.0f,
+                                      smallest,
+                                      -1.0f,
+                                      std::bit_cast<float>(0x7fc00001u),
+                                      std::bit_cast<float>(0x7fcfffffu),
+                                      infinity,
+                                      -infinity};
+  const std::vector<uint32_t> keys = {0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 4, 4};
+  const auto nrows                 = static_cast<int>(input.size());
+  rmm::device_uvector<float> device_input(nrows, stream), sums(nkeys, stream);
+  rmm::device_uvector<uint32_t> device_keys(nrows, stream);
+  raft::update_device(device_input.data(), input.data(), input.size(), stream);
+  raft::update_device(device_keys.data(), keys.data(), keys.size(), stream);
+  for (int repetition = 0; repetition < 3; ++repetition) {
+    reduce_rows_by_key(device_input.data(),
+                       ncols,
+                       device_keys.data(),
+                       static_cast<char*>(nullptr),
+                       nrows,
+                       ncols,
+                       nkeys,
+                       sums.data(),
+                       stream,
+                       true);
+    std::vector<float> output(5);
+    raft::update_host(output.data(), sums.data(), output.size(), stream);
+    resource::sync_stream(handle, stream);
+    EXPECT_EQ(output[0], std::nextafter(1.0f, infinity));
+    EXPECT_EQ(output[1], std::nextafter(-1.0f, -infinity));
+    EXPECT_EQ(output[2], smallest);
+    EXPECT_EQ(std::bit_cast<uint32_t>(output[3]), 0x7fc00000u);
+    EXPECT_EQ(std::bit_cast<uint32_t>(output[4]), 0x7fc00000u);
+  }
+}
+
 TEST(ReduceRowsByKeyDryRun, Allocations)
 {
   raft::resources handle;
@@ -539,6 +589,143 @@ TEST(ReduceRowsByKeyDryRun, Allocations)
                                  resource::get_dry_run_flag(res));
     };
     execute_with_dry_run_check(handle, action, alloc_behavior::ARGUMENT_DRIVEN, 1);
+  }
+}
+
+TEST(ReduceRowsByKey, ShortGroupedRowsPreserveEmptyKeysAcrossTiles)
+{
+  raft::resources handle;
+  auto stream             = resource::get_cuda_stream(handle);
+  constexpr int rows      = 4103;
+  constexpr int key_count = 17;
+  std::vector<int> labels(rows, 1);
+  for (int row = 4096; row < rows; ++row) {
+    labels[row] = (row & 1) ? 0 : key_count - 1;
+  }
+  rmm::device_uvector<int> device_labels(rows, stream);
+  raft::update_device(device_labels.data(), labels.data(), labels.size(), stream);
+  for (const auto [columns, stride] : {std::pair{128, 128}, std::pair{129, 131}}) {
+    std::vector<float> input(rows * stride, std::numeric_limits<float>::quiet_NaN());
+    std::vector<float> initial(key_count * columns, -0.0f);
+    initial[0]    = 5.0f;
+    auto expected = initial;
+    for (int row = 0; row < rows; ++row) {
+      for (int col = 0; col < columns; ++col) {
+        const float value         = static_cast<float>((row + col) % 7 + 1);
+        input[row * stride + col] = value;
+        expected[labels[row] * columns + col] += value;
+      }
+    }
+    rmm::device_uvector<float> data(input.size(), stream), sums(initial.size(), stream);
+    raft::update_device(data.data(), input.data(), input.size(), stream);
+    std::vector<float> actual(initial.size());
+    for (int repeat = 0; repeat < 3; ++repeat) {
+      raft::update_device(sums.data(), initial.data(), initial.size(), stream);
+      detail::reduce_rows_by_key(data.data(),
+                                 stride,
+                                 device_labels.data(),
+                                 static_cast<const float*>(nullptr),
+                                 static_cast<char*>(nullptr),
+                                 rows,
+                                 columns,
+                                 key_count,
+                                 sums.data(),
+                                 stream.get(),
+                                 false);
+      raft::update_host(actual.data(), sums.data(), actual.size(), stream);
+      resource::sync_stream(handle);
+      ASSERT_EQ(std::memcmp(expected.data(), actual.data(), actual.size() * sizeof(float)), 0)
+        << "columns=" << columns << " stride=" << stride;
+    }
+  }
+}
+
+TEST(ReduceRowsByKey, OutputExtentWidensBeforeMultiplication)
+{
+  EXPECT_EQ(detail::rrbk_output_bytes<float>(int32_t{50'000}, int32_t{50'000}), 10'000'000'000ULL);
+  EXPECT_EQ(detail::rrbk_output_bytes<double>(int32_t{50'000}, int32_t{50'000}), 20'000'000'000ULL);
+  EXPECT_EQ(detail::rrbk_output_bytes<float>(0, 50'000), 0u);
+  EXPECT_THROW(detail::rrbk_output_bytes<float>(std::numeric_limits<uint64_t>::max(), uint64_t{2}),
+               raft::logic_error);
+}
+
+TEST(ReduceRowsByKey, DenseReductionsPreserveUnobservedOutputBits)
+{
+  constexpr int rows = 4;
+  const std::vector<uint32_t> labels{0, 0, 1, 1};
+  const float prior_nan = std::bit_cast<float>(uint32_t{0x7fc12345});
+  raft::resources handle;
+  const auto stream = resource::get_cuda_stream(handle);
+  rmm::device_uvector<uint32_t> device_labels(rows, stream);
+  raft::update_device(device_labels.data(), labels.data(), rows, stream);
+
+  // Exercise privatized reductions and ordinary exact bins with previous output values.
+  for (const auto [columns, keys] : {std::pair{4, 8}, std::pair{32, 128}, std::pair{2, 2048}}) {
+    SCOPED_TRACE(::testing::Message() << "columns=" << columns << " keys=" << keys);
+    std::vector<float> input(rows * columns, 1.0f);
+    std::fill_n(input.begin(), columns, 8.0f);
+    std::fill_n(input.begin() + columns, columns, -8.0f);
+    std::vector<float> initial(keys * columns, -0.0f);
+    std::fill_n(initial.begin() + columns, columns, 3.0f);
+    std::fill_n(initial.begin() + 2 * columns, columns, prior_nan);
+
+    rmm::device_uvector<float> data(input.size(), stream), sums(initial.size(), stream);
+    raft::update_device(data.data(), input.data(), input.size(), stream);
+    raft::update_device(sums.data(), initial.data(), initial.size(), stream);
+    reduce_rows_by_key(data.data(), columns, device_labels.data(), static_cast<char*>(nullptr),
+                       rows, columns, keys, sums.data(), stream.get(), false);
+    std::vector<float> actual(initial.size());
+    raft::update_host(actual.data(), sums.data(), actual.size(), stream);
+    resource::sync_stream(handle);
+
+    auto expected = initial;
+    std::fill_n(expected.begin(), columns, 0.0f);  // An occupied key really adds its zero delta.
+    std::fill_n(expected.begin() + columns, columns, 5.0f);
+    EXPECT_EQ(std::memcmp(expected.data(), actual.data(), expected.size() * sizeof(float)), 0);
+  }
+}
+
+TEST(ReduceRowsByKey, SortedPathsIgnoreOutOfRangeLabels)
+{
+  raft::resources handle;
+  auto stream = resource::get_cuda_stream(handle);
+  constexpr int64_t columns = 4;
+  for (int64_t key_count : {4, 5}) {
+    for (bool empty : {false, true}) {
+      std::vector<int64_t> labels = {-1, key_count, (int64_t{1} << 32) + 1, key_count + 1};
+      if (!empty) { labels.insert(labels.end(), {0, 1, key_count - 1, 1}); }
+      const auto rows = static_cast<int64_t>(labels.size());
+      std::vector<float> input(rows * columns);
+      std::vector<float> expected(key_count * columns, 0.0f);
+      for (int64_t r = 0; r < rows; ++r) {
+        for (int64_t c = 0; c < columns; ++c) {
+          input[r * columns + c] = static_cast<float>(r + c + 1);
+          if (labels[r] >= 0 && labels[r] < key_count) {
+            expected[labels[r] * columns + c] += input[r * columns + c];
+          }
+        }
+      }
+      rmm::device_uvector<float> values(input.size(), stream), sums(expected.size(), stream);
+      rmm::device_uvector<int64_t> keys(labels.size(), stream);
+      raft::update_device(values.data(), input.data(), input.size(), stream);
+      raft::update_device(keys.data(), labels.data(), labels.size(), stream);
+      const float* weights = nullptr;
+      for (bool segmented : {true, false}) {
+        RAFT_CUDA_TRY(cudaMemsetAsync(sums.data(), 0, sums.size() * sizeof(float), stream.get()));
+        if (segmented) {
+          detail::rrbk_seg(values.data(), columns, keys.data(), weights, rows, columns, key_count,
+                           sums.data(), stream.get(), false);
+        } else {
+          detail::rrbk_csr(values.data(), columns, keys.data(), weights, rows, columns, key_count,
+                           sums.data(), stream.get(), false);
+        }
+        std::vector<float> actual(expected.size());
+        raft::update_host(actual.data(), sums.data(), actual.size(), stream);
+        resource::sync_stream(handle);
+        EXPECT_EQ(expected, actual) << "keys=" << key_count << " empty=" << empty
+                                    << " segmented=" << segmented;
+      }
+    }
   }
 }
 
