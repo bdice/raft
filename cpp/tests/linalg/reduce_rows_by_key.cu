@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include "../core/test_memory_resource.hpp"
 #include "../test_utils.cuh"
 
 #include <raft/core/resource/cuda_stream.hpp>
@@ -12,6 +11,9 @@
 #include <raft/random/rng.cuh>
 #include <raft/util/cudart_utils.hpp>
 #include <raft/util/kernel_launch.hpp>
+
+#include <rmm/mr/per_device_resource.hpp>
+#include <rmm/mr/pool_memory_resource.hpp>
 
 #include <gtest/gtest.h>
 
@@ -739,11 +741,14 @@ TEST(ReduceRowsByKey, ShortGroupsAvoidIntermediateOverflow)
 
 TEST(ReduceRowsByKey, SortScratchHonorsConfiguredPool)
 {
-  int device;
-  RAFT_CUDA_TRY(cudaGetDevice(&device));
-  auto restore = raft::test::install_pool_device_resource(device);
   raft::resources handle;
-  auto stream = resource::get_cuda_stream(handle);
+  auto stream = resource::get_cuda_stream(handle).get();
+  rmm::mr::pool_memory_resource pool(
+    rmm::mr::get_current_device_resource_ref(), 2U << 20, 2U << 20);
+  struct RestoreResource {
+    cuda::mr::any_resource<cuda::mr::device_accessible> previous;
+    ~RestoreResource() { rmm::mr::set_current_device_resource(std::move(previous)); }
+  } restore{rmm::mr::set_current_device_resource(pool)};
   // The installed pool is capped at 2 MiB. A larger request must reach that pool.
   EXPECT_THROW(detail::rrbk_scratch_buffer(3 * 1024 * 1024, stream, true), rmm::bad_alloc);
   detail::rrbk_scratch_buffer scratch(1536 * 1024, stream, true);
