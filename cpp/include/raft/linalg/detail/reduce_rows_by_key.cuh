@@ -481,7 +481,7 @@ RAFT_KERNEL __launch_bounds__(kBinsBlock) rrbk_bins_add_kernel(DataIteratorT d_A
     if (label >= static_cast<uint64_t>(nkeys)) { continue; }
     const IdxT key           = static_cast<IdxT>(label);
     const float w            = rrbk_weight<float>(d_weights, i);
-    unsigned long long* base = acc + key * ncols;
+    unsigned long long* base = acc + key * pl.nbins * ncols;
     for (IdxT c = c0; c < ncols; c += lc) {
       const float x    = __fmul_rn(static_cast<float>(d_A[i * lda + c]), w);
       const unsigned u = __float_as_uint(x);
@@ -490,8 +490,7 @@ RAFT_KERNEL __launch_bounds__(kBinsBlock) rrbk_bins_add_kernel(DataIteratorT d_A
       if (e == 0xffu) {
         const auto flags = rrbk_nonfinite_flags(u);
         if (rrbk_pack_nonfinite(pl)) {
-          atomicOr(base + (pl.nbins - 1) * nkeys * ncols + c,
-                   static_cast<unsigned long long>(flags));
+          atomicOr(base + (pl.nbins - 1) * ncols + c, static_cast<unsigned long long>(flags));
         } else {
           atomicOr(nonfinite + key * ncols + c, flags);
         }
@@ -505,10 +504,10 @@ RAFT_KERNEL __launch_bounds__(kBinsBlock) rrbk_bins_add_kernel(DataIteratorT d_A
       const unsigned long long lo = v & lo_mask;
       const unsigned long long hi = v >> pl.bw;
       const bool neg              = (u >> 31) != 0;
-      if (lo != 0) { atomicAdd(base + b * nkeys * ncols + c, neg ? 0ull - lo : lo); }
+      if (lo != 0) { atomicAdd(base + b * ncols + c, neg ? 0ull - lo : lo); }
       if (hi != 0) {
         const auto high = (b + 1 == pl.nbins - 1 && rrbk_pack_nonfinite(pl)) ? hi << 3 : hi;
-        atomicAdd(base + (b + 1) * nkeys * ncols + c, neg ? 0ull - high : high);
+        atomicAdd(base + (b + 1) * ncols + c, neg ? 0ull - high : high);
       }
     }
   }
@@ -529,8 +528,8 @@ RAFT_KERNEL rrbk_bins_finish_kernel(const unsigned long long* acc,
   if (i >= nkeys * ncols) { return; }
   const IdxT key = i / ncols;
   if (present && !rrbk_is_key_present(present, key)) { return; }
-  const unsigned long long* p = acc + i;
-  auto high                   = static_cast<long long>(p[(pl.nbins - 1) * nkeys * ncols]);
+  const unsigned long long* p = acc + key * pl.nbins * ncols + (i - key * ncols);
+  auto high                   = static_cast<long long>(p[(pl.nbins - 1) * ncols]);
   const float previous        = d_sums[i];
   unsigned flags;
   if (rrbk_pack_nonfinite(pl)) {
@@ -550,7 +549,7 @@ RAFT_KERNEL rrbk_bins_finish_kernel(const unsigned long long* acc,
   const auto mask = (1ull << pl.bw) - 1;
   unsigned long long bins[kMaxBins];
   for (int b = 0; b < pl.nbins; ++b) {
-    bins[b] = b == pl.nbins - 1 ? static_cast<unsigned long long>(high) : p[b * nkeys * ncols];
+    bins[b] = b == pl.nbins - 1 ? static_cast<unsigned long long>(high) : p[b * ncols];
   }
   // Include the prior output before rounding. A finite subtotal may exceed FLT_MAX
   // and still cancel against the prior value to give a representable result.
@@ -1209,7 +1208,7 @@ bool rrbk_try_short_ballot(DataIteratorT data,
 {
   if constexpr (std::is_same_v<SumsT, float>) {
     if (weights || rows < 128 || rows > 65536 || columns < 32 || columns > 4096 || keys < 16 ||
-        keys > 512 || rows * keys > 4 * 1024 * 1024) {
+        keys > 512 || (columns < 128 && rows > 256 * keys) || rows * keys > 4 * 1024 * 1024) {
       return false;
     }
     // Cap repeated label scans. The work within a key is independent of vector alignment.
