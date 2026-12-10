@@ -135,7 +135,9 @@ DI bool rrbk_is_key_present(const unsigned* present, Index key)
 constexpr std::size_t kPrivSmemBytes = 48 * 1024;
 constexpr int kPrivMaxThreads        = 512;
 constexpr int kPrivMinThreads        = 96;
-constexpr int kPrivMaxParts          = 256;
+// FP64 partials leave room for fewer row copies in shared memory per block.
+template <typename SumsT>
+constexpr int kPrivMaxParts = std::is_same_v<SumsT, double> ? 512 : 256;
 
 /**
  * Few keys: each block owns a fixed range of rows and one tile of columns. It holds n_copies copies
@@ -278,7 +280,7 @@ rrbk_priv_plan rrbk_make_priv_plan(IdxT nrows, IdxT ncols, IdxT nkeys)
   pl.ok = pl.n_copies >= 2 && pl.n_copies * pl.tile_cols >= min_threads &&
           ceildiv<IdxT>(ncols, pl.tile_cols) <= IdxT{MAX_BLOCKS};
   // Partial traffic (n_parts * nkeys * ncols) stays below ~1/16 of the input.
-  pl.n_parts       = std::clamp<int64_t>(nrows / (16 * nkeys), 1, kPrivMaxParts);
+  pl.n_parts       = std::clamp<int64_t>(nrows / (16 * nkeys), 1, kPrivMaxParts<SumsT>);
   pl.rows_per_part = ceildiv<int64_t>(nrows, pl.n_parts);
   pl.n_parts       = ceildiv<int64_t>(nrows, pl.rows_per_part);
   return pl;
@@ -1285,7 +1287,7 @@ void sum_rows_by_keyrowmajor(DataIteratorT d_A,
   if (!wide_float && rrbk_make_priv_plan<SumsT>(m, n, k).ok) {
     // Use 32-bit addressing when the inputs and all ordered partials fit.
     constexpr int64_t limit = int64_t{1} << 30;
-    if (m < limit && ld > 0 && ld <= limit / m && n <= limit / k / kPrivMaxParts) {
+    if (m < limit && ld > 0 && ld <= limit / m && n <= limit / k / kPrivMaxParts<SumsT>) {
       rrbk_priv(d_A,
                 static_cast<int>(ld),
                 d_keys,
