@@ -15,9 +15,14 @@
 #include <rmm/mr/per_device_resource.hpp>
 #include <rmm/mr/pool_memory_resource.hpp>
 
+#include <thrust/iterator/constant_iterator.h>
+#include <thrust/iterator/counting_iterator.h>
+#include <thrust/iterator/transform_iterator.h>
+
 #include <gtest/gtest.h>
 
 #include <bit>
+#include <cfloat>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -755,6 +760,45 @@ TEST(ReduceRowsByKey, SortScratchHonorsConfiguredPool)
   EXPECT_FALSE(scratch.uses_async_default_pool());
   RAFT_CUDA_TRY(cudaMemsetAsync(scratch.data(), 0, 1536 * 1024, stream));
   resource::sync_stream(handle);
+}
+
+TEST(ReduceRowsByKey, SortedFloatKeepsWidePartialsAcrossBatches)
+{
+  constexpr int columns = 17, keys = 1000;
+  constexpr int split = detail::kCsrBatchRows;
+  raft::resources handle;
+  auto stream = resource::get_cuda_stream(handle);
+  auto data   = thrust::make_transform_iterator(
+    thrust::make_counting_iterator(int64_t{0}), [] __host__ __device__(int64_t i) -> float {
+      const auto row = i / columns;
+      if (i % columns == 1 && row == 0) { return std::numeric_limits<float>::quiet_NaN(); }
+      if (i % columns != 0) { return 0.0f; }
+      return row < 2 ? FLT_MAX : row == split ? -FLT_MAX : 0.0f;
+    });
+  auto labels             = thrust::make_constant_iterator(0);
+  const float missing_nan = std::bit_cast<float>(uint32_t{0x7fc34567});
+  for (const int rows : {2048, split + 1}) {
+    std::vector<float> output(keys * columns, -0.0f);
+    output[columns + 1] = missing_nan;
+    rmm::device_uvector<float> device_output(output.size(), stream);
+    raft::update_device(device_output.data(), output.data(), output.size(), stream);
+    reduce_rows_by_key(data,
+                       columns,
+                       labels,
+                       static_cast<char*>(nullptr),
+                       rows,
+                       columns,
+                       keys,
+                       device_output.data(),
+                       stream.get(),
+                       false);
+    raft::update_host(output.data(), device_output.data(), output.size(), stream);
+    resource::sync_stream(handle);
+    EXPECT_EQ(output[0], rows > split ? FLT_MAX : std::numeric_limits<float>::infinity());
+    EXPECT_EQ(std::bit_cast<uint32_t>(output[1]), 0x7fc00000u);
+    EXPECT_EQ(std::bit_cast<uint32_t>(output[columns]), 0x80000000u);
+    EXPECT_EQ(std::bit_cast<uint32_t>(output[columns + 1]), std::bit_cast<uint32_t>(missing_nan));
+  }
 }
 
 TEST(ReduceRowsByKey, OutputExtentWidensBeforeMultiplication)

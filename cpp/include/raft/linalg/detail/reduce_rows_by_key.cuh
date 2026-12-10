@@ -738,6 +738,31 @@ DI void rrbk_load(DataIteratorT d_A, IdxT idx, bool valid, SumsT (&v)[VecLen])
   }
 }
 
+template <class T>
+using rrbk_csr_acc_t = std::conditional_t<std::is_same_v<T, float>, double, T>;
+
+// Arithmetic NaN payloads vary across GPU architectures. Use one encoding for new NaNs.
+DI float rrbk_csr_round_float(double value)
+{
+  return isnan(value) ? __uint_as_float(0x7fc00000u) : __double2float_rn(value);
+}
+
+// Keep the running FP32 output in FP64 when more than one sort batch is needed.
+// A finite input, including signed zero, round-trips exactly. Preserve existing NaN
+// payloads when writing back so an absent key retains every bit of its original output.
+template <typename To, typename From>
+RAFT_KERNEL rrbk_convert_csr_output(To* dest, const From* src, std::size_t size)
+{
+  for (std::size_t i = std::size_t{blockIdx.x} * blockDim.x + threadIdx.x; i < size;
+       i += std::size_t{gridDim.x} * blockDim.x) {
+    if constexpr (std::is_same_v<To, float>) {
+      if (!isnan(dest[i])) { dest[i] = rrbk_csr_round_float(src[i]); }
+    } else {
+      dest[i] = src[i];
+    }
+  }
+}
+
 /**
  * A group of g lanes (lc column lanes x g / lc row lanes) reduces one (item, column tile), where an
  * item is a fixed `chunk`-row slice of one key's sorted rows. Row lanes take rows at a fixed stride
@@ -763,9 +788,10 @@ RAFT_KERNEL rrbk_csr_reduce_kernel(DataIteratorT d_A,
                                    int lc,
                                    int g,
                                    IdxT n_tiles,
-                                   SumsT* partials,
+                                   rrbk_csr_acc_t<SumsT>* partials,
                                    unsigned* counters,
-                                   SumsT* d_sums)
+                                   SumsT* d_sums,
+                                   rrbk_csr_acc_t<SumsT>* batch_sums)
 {
   const IdxT worker = (static_cast<IdxT>(blockIdx.x) * blockDim.x + threadIdx.x) / g;
   const IdxT item   = worker / n_tiles;
@@ -794,7 +820,7 @@ RAFT_KERNEL rrbk_csr_reduce_kernel(DataIteratorT d_A,
   const int lr      = g / lc;
   const IdxT col0   = tile * (kVecs * VecLen * lc) + c * VecLen;
 
-  SumsT acc[kVecs][VecLen] = {};
+  rrbk_csr_acc_t<SumsT> acc[kVecs][VecLen] = {};
   for (IdxT i = r0 + r; i < r1; i += static_cast<IdxT>(lr) * kCsrRowsAhead) {
     SumsT a[kCsrRowsAhead][kVecs][VecLen];
     SumsT w[kCsrRowsAhead];
@@ -816,7 +842,11 @@ RAFT_KERNEL rrbk_csr_reduce_kernel(DataIteratorT d_A,
       for (int v = 0; v < kVecs; ++v) {
 #pragma unroll
         for (int cc = 0; cc < VecLen; ++cc) {
-          acc[v][cc] = rrbk_fma(a[u][v][cc], w[u], acc[v][cc]);
+          if constexpr (std::is_same_v<SumsT, float>) {
+            acc[v][cc] += static_cast<double>(__fmul_rn(a[u][v][cc], w[u]));
+          } else {
+            acc[v][cc] = rrbk_fma(a[u][v][cc], w[u], acc[v][cc]);
+          }
         }
       }
     }
@@ -840,7 +870,16 @@ RAFT_KERNEL rrbk_csr_reduce_kernel(DataIteratorT d_A,
       if (col < ncols) {
 #pragma unroll
         for (int cc = 0; cc < VecLen; ++cc) {
-          d_sums[key * ncols + col + cc] += acc[v][cc];
+          const auto out = key * ncols + col + cc;
+          if constexpr (std::is_same_v<SumsT, float>) {
+            if (batch_sums) {
+              batch_sums[out] += acc[v][cc];
+            } else {
+              d_sums[out] = rrbk_csr_round_float(static_cast<double>(d_sums[out]) + acc[v][cc]);
+            }
+          } else {
+            d_sums[out] += acc[v][cc];
+          }
         }
       }
     }
@@ -874,8 +913,8 @@ RAFT_KERNEL rrbk_csr_reduce_kernel(DataIteratorT d_A,
   if (!__shfl_sync(mask, last, 0, g)) { return; }
   __syncwarp(mask);
   // Four interleaved accumulators keep four loads in flight; they are added in a fixed order.
-  constexpr int kCombine              = 4;
-  SumsT acc4[kCombine][kVecs][VecLen] = {};
+  constexpr int kCombine                              = 4;
+  rrbk_csr_acc_t<SumsT> acc4[kCombine][kVecs][VecLen] = {};
   for (IdxT jj = r; jj < nitems; jj += static_cast<IdxT>(lr) * kCombine) {
 #pragma unroll
     for (int q = 0; q < kCombine; ++q) {
@@ -922,9 +961,10 @@ void rrbk_csr_launch(DataIteratorT d_A,
                      IdxT chunk,
                      int lc,
                      IdxT n_tiles,
-                     SumsT* partials,
+                     rrbk_csr_acc_t<SumsT>* partials,
                      unsigned* counters,
                      SumsT* d_sums,
+                     rrbk_csr_acc_t<SumsT>* batch_sums,
                      cudaStream_t st,
                      bool dry_run)
 {
@@ -955,7 +995,8 @@ void rrbk_csr_launch(DataIteratorT d_A,
                       n_tiles,
                       partials,
                       counters,
-                      d_sums);
+                      d_sums,
+                      batch_sums);
 }
 
 /**
@@ -1039,7 +1080,7 @@ void rrbk_csr(DataIteratorT d_A,
   const auto bounds_offset   = reserve(sizeof(IdxT) * (nkeys + 1));
   const auto counts_offset   = reserve(sizeof(uint64_t) * (nkeys + 1));
   const auto scan_offset     = reserve(sizeof(uint64_t) * (nkeys + 1));
-  const auto partials_offset = reserve(sizeof(SumsT) * max_parts * ncols);
+  const auto partials_offset = reserve(sizeof(rrbk_csr_acc_t<SumsT>) * max_parts * ncols);
   const auto counters_offset = reserve(sizeof(unsigned) * nkeys * n_tiles);
   const auto tmp_offset      = reserve(std::max(sort_bytes, scan_bytes));
   rrbk_scratch_buffer storage(scratch_bytes, st, !dry_run);
@@ -1051,9 +1092,26 @@ void rrbk_csr(DataIteratorT d_A,
   auto* off         = reinterpret_cast<IdxT*>(scratch + bounds_offset);
   auto* cnt         = reinterpret_cast<uint64_t*>(scratch + counts_offset);
   auto* cnt_off     = reinterpret_cast<uint64_t*>(scratch + scan_offset);
-  auto* partials    = reinterpret_cast<SumsT*>(scratch + partials_offset);
+  auto* partials    = reinterpret_cast<rrbk_csr_acc_t<SumsT>*>(scratch + partials_offset);
   auto* counters    = reinterpret_cast<unsigned*>(scratch + counters_offset);
   auto* tmp         = scratch + tmp_offset;
+
+  const auto count = std::is_same_v<SumsT, float> && nrows > batch_rows
+                       ? static_cast<std::size_t>(nkeys) * ncols
+                       : 0;
+  rmm::device_uvector<rrbk_csr_acc_t<SumsT>> batch_sums(count, st);
+  const auto blocks = std::min<std::size_t>(ceildiv(count, std::size_t{256}), 65535);
+  if constexpr (std::is_same_v<SumsT, float>) {
+    if (count != 0) {
+      raft::launch_kernel({st, 0, dry_run},
+                          dim3(static_cast<unsigned>(blocks)),
+                          dim3(256),
+                          rrbk_convert_csr_output<double, float>,
+                          batch_sums.data(),
+                          d_sums,
+                          count);
+    }
+  }
 
   for (IdxT batch_start = 0; batch_start < nrows; batch_start += batch_rows) {
     const IdxT n_batch_rows = std::min<IdxT>(batch_rows, nrows - batch_start);
@@ -1108,6 +1166,7 @@ void rrbk_csr(DataIteratorT d_A,
                                     partials,
                                     counters,
                                     d_sums,
+                                    batch_sums.data(),
                                     st,
                                     dry_run);
       } else {
@@ -1126,6 +1185,7 @@ void rrbk_csr(DataIteratorT d_A,
                                     partials,
                                     counters,
                                     d_sums,
+                                    batch_sums.data(),
                                     st,
                                     dry_run);
       }
@@ -1137,6 +1197,17 @@ void rrbk_csr(DataIteratorT d_A,
       }
     }
     launch(std::integral_constant<int, 1>{});
+  }
+  if constexpr (std::is_same_v<SumsT, float>) {
+    if (count != 0) {
+      raft::launch_kernel({st, 0, dry_run},
+                          dim3(static_cast<unsigned>(blocks)),
+                          dim3(256),
+                          rrbk_convert_csr_output<float, double>,
+                          d_sums,
+                          batch_sums.data(),
+                          count);
+    }
   }
 }
 
