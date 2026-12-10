@@ -404,8 +404,7 @@ class ReduceRowsByKeyDeterminism : public ::testing::TestWithParam<DeterminismIn
   raft::resources handle;
 };
 
-// One case per path: privatized (few keys), exact bins (float, <= 16 columns), sorted per-key
-// (float, few rows per key), sorted chunks (wide rows, double).
+// Exercise privatized, exact-bin and sorted reductions, including sparse groups and wide rows.
 const std::vector<DeterminismInputs> determinism_inputs = {
   {100000, 32, 8, true, false},
   {100000, 32, 8, false, true},
@@ -437,7 +436,7 @@ TEST(ReduceRowsByKey, NonFinite)
 {
   raft::resources handle;
   auto stream = resource::get_cuda_stream(handle).get();
-  // Shapes that take each path: privatized, exact bins, sorted per-key, sorted chunks.
+  // Exercise privatized, exact-bin and sorted reductions at different occupancies.
   for (auto [nrows, ncols, nkeys] : {std::tuple{100000, 32, 8},
                                      std::tuple{200000, 4, 10000},
                                      std::tuple{200000, 64, 20000},
@@ -596,7 +595,7 @@ TEST(ReduceRowsByKeyDryRun, Allocations)
 {
   raft::resources handle;
   auto stream = resource::get_cuda_stream(handle).get();
-  // Shapes that take each path: privatized, exact bins, sorted per-key, sorted chunks.
+  // Exercise privatized, exact-bin and sorted reductions at different occupancies.
   for (auto [nrows, ncols, nkeys] : {std::tuple{100000, 32, 8},
                                      std::tuple{100000, 4, 10000},
                                      std::tuple{100000, 64, 10000},
@@ -790,7 +789,7 @@ TEST(ReduceRowsByKey, DenseReductionsPreserveUnobservedOutputBits)
   }
 }
 
-TEST(ReduceRowsByKey, SortedPathsIgnoreOutOfRangeLabels)
+TEST(ReduceRowsByKey, SortedRowsIgnoreOutOfRangeLabels)
 {
   raft::resources handle;
   auto stream               = resource::get_cuda_stream(handle);
@@ -815,37 +814,21 @@ TEST(ReduceRowsByKey, SortedPathsIgnoreOutOfRangeLabels)
       raft::update_device(values.data(), input.data(), input.size(), stream);
       raft::update_device(keys.data(), labels.data(), labels.size(), stream);
       const float* weights = nullptr;
-      for (bool segmented : {true, false}) {
-        RAFT_CUDA_TRY(cudaMemsetAsync(sums.data(), 0, sums.size() * sizeof(float), stream.get()));
-        if (segmented) {
-          detail::rrbk_seg(values.data(),
-                           columns,
-                           keys.data(),
-                           weights,
-                           rows,
-                           columns,
-                           key_count,
-                           sums.data(),
-                           stream.get(),
-                           false);
-        } else {
-          detail::rrbk_csr(values.data(),
-                           columns,
-                           keys.data(),
-                           weights,
-                           rows,
-                           columns,
-                           key_count,
-                           sums.data(),
-                           stream.get(),
-                           false);
-        }
-        std::vector<float> actual(expected.size());
-        raft::update_host(actual.data(), sums.data(), actual.size(), stream);
-        resource::sync_stream(handle);
-        EXPECT_EQ(expected, actual)
-          << "keys=" << key_count << " empty=" << empty << " segmented=" << segmented;
-      }
+      RAFT_CUDA_TRY(cudaMemsetAsync(sums.data(), 0, sums.size() * sizeof(float), stream.get()));
+      detail::rrbk_csr(values.data(),
+                       columns,
+                       keys.data(),
+                       weights,
+                       rows,
+                       columns,
+                       key_count,
+                       sums.data(),
+                       stream.get(),
+                       false);
+      std::vector<float> actual(expected.size());
+      raft::update_host(actual.data(), sums.data(), actual.size(), stream);
+      resource::sync_stream(handle);
+      EXPECT_EQ(expected, actual) << "keys=" << key_count << " empty=" << empty;
     }
   }
 }
