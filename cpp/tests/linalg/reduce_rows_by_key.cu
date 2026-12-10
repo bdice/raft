@@ -762,20 +762,29 @@ TEST(ReduceRowsByKey, SortScratchHonorsConfiguredPool)
   resource::sync_stream(handle);
 }
 
+struct SortedBatchInput {
+  int columns;
+  int split;
+
+  __host__ __device__ float operator()(int64_t i) const
+  {
+    const auto row = i / columns;
+    if (i % columns == 1 && row == 0) { return std::numeric_limits<float>::quiet_NaN(); }
+    if (i % columns != 0) { return 0.0f; }
+    if (row < 2) { return FLT_MAX; }
+    return row == split ? -FLT_MAX : 0.0f;
+  }
+};
+
 TEST(ReduceRowsByKey, SortedFloatKeepsWidePartialsAcrossBatches)
 {
   constexpr int columns = 17, keys = 1000;
   constexpr int split = detail::kCsrBatchRows;
   raft::resources handle;
   auto stream = resource::get_cuda_stream(handle);
-  auto data   = thrust::make_transform_iterator(
-    thrust::make_counting_iterator(int64_t{0}), [] __host__ __device__(int64_t i) -> float {
-      const auto row = i / columns;
-      if (i % columns == 1 && row == 0) { return std::numeric_limits<float>::quiet_NaN(); }
-      if (i % columns != 0) { return 0.0f; }
-      return row < 2 ? FLT_MAX : row == split ? -FLT_MAX : 0.0f;
-    });
-  auto labels             = thrust::make_constant_iterator(0);
+  auto data   = thrust::make_transform_iterator(thrust::make_counting_iterator(int64_t{0}),
+                                              SortedBatchInput{columns, split});
+  auto labels = thrust::make_constant_iterator(0);
   const float missing_nan = std::bit_cast<float>(uint32_t{0x7fc34567});
   for (const int rows : {2048, split + 1}) {
     std::vector<float> output(keys * columns, -0.0f);
