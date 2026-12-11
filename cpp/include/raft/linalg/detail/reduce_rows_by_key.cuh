@@ -1007,7 +1007,8 @@ void rrbk_csr(DataIteratorT d_A,
   }
   const IdxT lanes_needed = ceildiv<IdxT>(ncols, kValuesPerLane);
   int lc                  = 1;
-  while (lc < WarpSize && lc < lanes_needed) {
+  const int column_lanes  = std::is_same_v<SumsT, float> ? 16 : WarpSize;
+  while (lc < column_lanes && lc < lanes_needed) {
     lc *= 2;
   }
   const IdxT n_tiles = ceildiv<IdxT>(ncols, kValuesPerLane * lc);
