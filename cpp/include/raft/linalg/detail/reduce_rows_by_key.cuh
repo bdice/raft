@@ -270,10 +270,6 @@ rrbk_priv_plan rrbk_make_priv_plan(IdxT nrows, IdxT ncols, IdxT nkeys)
     const auto paired_cols = std::max<IdxT>(1, max_cols / 2);
     pl.tile_cols = static_cast<int>(ceildiv<IdxT>(ncols, ceildiv<IdxT>(ncols, paired_cols)));
     pl.n_copies  = copies_for(pl.tile_cols);
-    if (pl.n_copies * pl.tile_cols < min_threads && pl.tile_cols > WarpSize) {
-      pl.tile_cols = WarpSize;
-      pl.n_copies  = copies_for(pl.tile_cols);
-    }
   }
   // Few threads per block starve the loads; the sorted paths are faster there.
   pl.ok = pl.n_copies >= 2 && pl.n_copies * pl.tile_cols >= min_threads &&
