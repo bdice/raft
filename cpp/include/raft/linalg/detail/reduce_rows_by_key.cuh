@@ -1170,7 +1170,7 @@ struct rrbk_short_sum {
   }
 };
 
-HDI constexpr int rrbk_short_column_lanes(int64_t columns) { return columns <= 128 ? 8 : 16; }
+HDI constexpr int rrbk_short_column_lanes(int64_t columns) { return columns <= 128 ? 8 : WarpSize; }
 
 // A warp gathers its matching row indices in input order. Subwarps read different
 // rows of that list and contiguous columns. Both reduction trees have a fixed order.
@@ -1195,8 +1195,9 @@ RAFT_KERNEL rrbk_short_rows_kernel(DataIteratorT data,
   rrbk_short_sum sum[V]{};
   bool found = false;
   for (IdxT base = warp * window; base < rows; base += warps * window) {
-    int count = 0;
-    for (int offset = 0; offset < window; offset += WarpSize) {
+    int count           = 0;
+    const int remaining = static_cast<int>(min(static_cast<IdxT>(window), rows - base));
+    for (int offset = 0; offset < remaining; offset += WarpSize) {
       const IdxT row = base + offset + lane;
       const bool matches =
         row < rows && static_cast<uint64_t>(labels[row]) == static_cast<uint64_t>(key);
