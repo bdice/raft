@@ -1170,10 +1170,13 @@ struct rrbk_short_sum {
   }
 };
 
-HDI constexpr int rrbk_short_column_lanes(int64_t columns) { return columns <= 128 ? 8 : WarpSize; }
+HDI constexpr int rrbk_short_column_lanes(int64_t columns, bool sparse)
+{
+  return sparse || columns > 128 ? WarpSize : 8;
+}
 
-// A warp gathers its matching row indices in input order. Subwarps read different
-// rows of that list and contiguous columns. Both reduction trees have a fixed order.
+// Each warp consumes matching rows in input order. Sparse groups use the ballot
+// directly. Denser groups share a row list to read several rows concurrently.
 template <int V, typename DataIteratorT, typename KeysIteratorT, typename IdxT>
 RAFT_KERNEL rrbk_short_rows_kernel(DataIteratorT data,
                                    IdxT ld,
@@ -1181,49 +1184,70 @@ RAFT_KERNEL rrbk_short_rows_kernel(DataIteratorT data,
                                    IdxT rows,
                                    IdxT columns,
                                    float* sums,
-                                   bool reset)
+                                   bool reset,
+                                   bool sparse)
 {
   constexpr int warps = 8, window = 512;
   __shared__ uint16_t indices[warps][window];
   __shared__ double partial[V][warps][WarpSize];
   const int warp = threadIdx.x / WarpSize, lane = threadIdx.x % WarpSize;
-  const int column_lanes = rrbk_short_column_lanes(columns);
+  const int column_lanes = rrbk_short_column_lanes(columns, sparse);
   const int column_lane = lane % column_lanes, row_lane = lane / column_lanes;
   const int row_lanes = WarpSize / column_lanes;
   const IdxT key      = blockIdx.y;
   const IdxT col      = (static_cast<IdxT>(blockIdx.x) * column_lanes + column_lane) * V;
+  bool found          = false;
   rrbk_short_sum sum[V]{};
-  bool found = false;
-  for (IdxT base = warp * window; base < rows; base += warps * window) {
-    int count           = 0;
-    const int remaining = static_cast<int>(min(static_cast<IdxT>(window), rows - base));
-    for (int offset = 0; offset < remaining; offset += WarpSize) {
-      const IdxT row = base + offset + lane;
-      const bool matches =
-        row < rows && static_cast<uint64_t>(labels[row]) == static_cast<uint64_t>(key);
-      const unsigned mask = __ballot_sync(0xffffffffu, matches);
-      if (matches) { indices[warp][count + __popc(mask & ((1u << lane) - 1))] = offset + lane; }
-      count += __popc(mask);
-    }
-    __syncwarp();
-    found |= count != 0;
-    for (int rank = row_lane; rank < count; rank += 4 * row_lanes) {
-      float values[4][V];
-#pragma unroll
-      for (int u = 0; u < 4; ++u) {
-        const int position = rank + u * row_lanes;
-        const IdxT row     = position < count ? base + indices[warp][position] : 0;
-        rrbk_load<V>(data, row * ld + col, position < count && col < columns, values[u]);
-      }
-#pragma unroll
-      for (int u = 0; u < 4; ++u) {
+  if (sparse) {
+    // With at most a warp's worth of rows per key on average, consume sparse matches directly.
+    for (IdxT base = warp * WarpSize; base < rows; base += warps * WarpSize) {
+      const IdxT row   = base + lane;
+      unsigned matches = __ballot_sync(
+        0xffffffffu,
+        row < rows && static_cast<uint64_t>(labels[row]) == static_cast<uint64_t>(key));
+      found |= matches != 0;
+      while (matches) {
+        const IdxT matched = base + __ffs(matches) - 1;
+        matches &= matches - 1;
+        float values[V];
+        rrbk_load<V>(data, matched * ld + col, col < columns, values);
 #pragma unroll
         for (int c = 0; c < V; ++c) {
-          sum[c].add(values[u][c]);
+          sum[c].add(values[c]);
         }
       }
     }
-    __syncwarp();
+  } else {
+    for (IdxT base = warp * window; base < rows; base += warps * window) {
+      int count = 0;
+      for (int offset = 0; offset < window; offset += WarpSize) {
+        const IdxT row = base + offset + lane;
+        const bool matches =
+          row < rows && static_cast<uint64_t>(labels[row]) == static_cast<uint64_t>(key);
+        const unsigned mask = __ballot_sync(0xffffffffu, matches);
+        if (matches) { indices[warp][count + __popc(mask & ((1u << lane) - 1))] = offset + lane; }
+        count += __popc(mask);
+      }
+      __syncwarp();
+      found |= count != 0;
+      for (int rank = row_lane; rank < count; rank += 4 * row_lanes) {
+        float values[4][V];
+#pragma unroll
+        for (int u = 0; u < 4; ++u) {
+          const int position = rank + u * row_lanes;
+          const IdxT row     = position < count ? base + indices[warp][position] : 0;
+          rrbk_load<V>(data, row * ld + col, position < count && col < columns, values[u]);
+        }
+#pragma unroll
+        for (int u = 0; u < 4; ++u) {
+#pragma unroll
+          for (int c = 0; c < V; ++c) {
+            sum[c].add(values[u][c]);
+          }
+        }
+      }
+      __syncwarp();
+    }
   }
 #pragma unroll
   for (int c = 0; c < V; ++c) {
@@ -1271,22 +1295,24 @@ bool rrbk_try_short_rows(DataIteratorT data,
       return false;
     }
     // Cap repeated label scans. The work within a key is independent of vector alignment.
-    auto launch = [&](auto vec, auto stride) {
+    const bool sparse = rows <= WarpSize * keys;
+    auto launch       = [&](auto vec, auto stride) {
       using Index     = decltype(stride);
       constexpr int V = decltype(vec)::value;
-      raft::launch_kernel(
-        {stream, 0, dry_run},
-        dim3(static_cast<unsigned>(ceildiv<IdxT>(columns, rrbk_short_column_lanes(columns) * V)),
-             static_cast<unsigned>(keys)),
-        dim3(8 * WarpSize),
-        rrbk_short_rows_kernel<V, DataIteratorT, KeysIteratorT, Index>,
-        data,
-        stride,
-        labels,
-        static_cast<Index>(rows),
-        static_cast<Index>(columns),
-        sums,
-        reset);
+      raft::launch_kernel({stream, 0, dry_run},
+                          dim3(static_cast<unsigned>(ceildiv<IdxT>(
+                                 columns, rrbk_short_column_lanes(columns, sparse) * V)),
+                               static_cast<unsigned>(keys)),
+                          dim3(8 * WarpSize),
+                          rrbk_short_rows_kernel<V, DataIteratorT, KeysIteratorT, Index>,
+                          data,
+                          stride,
+                          labels,
+                          static_cast<Index>(rows),
+                          static_cast<Index>(columns),
+                          sums,
+                          reset,
+                          sparse);
     };
     auto select_vector_width = [&](auto stride) {
       if constexpr (std::is_same_v<DataIteratorT, const float*> ||

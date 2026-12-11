@@ -715,42 +715,49 @@ TEST(ReduceRowsByKey, ShortGroupsResetEmptyAndOccupiedKeys)
 
 TEST(ReduceRowsByKey, ShortGroupsRetainCorrectionsAndHandleOverflow)
 {
-  constexpr int rows = 8192, columns = 128, keys = 16;
+  constexpr int rows = 8192;
   raft::resources handle;
   const auto stream = resource::get_cuda_stream(handle);
-  std::vector<int> labels(rows, 0);
-  std::vector<float> input(rows * columns, 0.0f);
-  // With four row lanes, rows 0, 4, and 8 reach the same local sum in input order.
-  const float maximum = std::numeric_limits<float>::max();
-  input[0] = input[4 * columns] = maximum;
-  input[8 * columns]            = -maximum;
-  input[3]                      = 0x1p25f;
-  input[4 * columns + 3]        = 1.0f;
-  input[8 * columns + 3]        = -0x1p25f;
-  input[1]                      = std::bit_cast<float>(uint32_t{0x7fc12345});
-  input[2]                      = std::numeric_limits<float>::infinity();
-  input[columns + 2]            = -std::numeric_limits<float>::infinity();
-  rmm::device_uvector<int> d_labels(rows, stream);
-  rmm::device_uvector<float> data(input.size(), stream), sums(keys * columns, stream);
-  raft::update_device(d_labels.data(), labels.data(), labels.size(), stream);
-  raft::update_device(data.data(), input.data(), input.size(), stream);
-  reduce_rows_by_key(data.data(),
-                     columns,
-                     d_labels.data(),
-                     static_cast<char*>(nullptr),
-                     rows,
-                     columns,
-                     keys,
-                     sums.data(),
-                     stream.get(),
-                     true);
-  float actual[4]{};
-  raft::update_host(actual, sums.data(), 4, stream);
-  resource::sync_stream(handle);
-  EXPECT_EQ(actual[0], maximum);
-  EXPECT_EQ(actual[3], 1.0f);
-  EXPECT_EQ(std::bit_cast<uint32_t>(actual[1]), 0x7fc00000u);
-  EXPECT_EQ(std::bit_cast<uint32_t>(actual[2]), 0x7fc00000u);
+  for (const auto [keys, columns] : {std::pair{16, 128}, std::pair{16, 256}, std::pair{512, 256}}) {
+    SCOPED_TRACE(::testing::Message() << "keys=" << keys << " columns=" << columns);
+    std::vector<int> labels(rows, 0);
+    std::vector<float> input(rows * columns, 0.0f);
+    // Rows 0, 4 and 8 exercise cancellation in the eight-column and full-warp layouts.
+    const float maximum = std::numeric_limits<float>::max();
+    input[0] = input[4 * columns] = maximum;
+    input[8 * columns]            = -maximum;
+    input[3]                      = 0x1p25f;
+    input[4 * columns + 3]        = 1.0f;
+    input[8 * columns + 3]        = -0x1p25f;
+    input[1]                      = std::bit_cast<float>(uint32_t{0x7fc12345});
+    input[4]                      = 0x1p80f;
+    input[4 * columns + 4]        = 1.0f;
+    input[8 * columns + 4]        = -0x1p80f;
+    input[2]                      = std::numeric_limits<float>::infinity();
+    input[columns + 2]            = -std::numeric_limits<float>::infinity();
+    rmm::device_uvector<int> d_labels(rows, stream);
+    rmm::device_uvector<float> data(input.size(), stream), sums(keys * columns, stream);
+    raft::update_device(d_labels.data(), labels.data(), labels.size(), stream);
+    raft::update_device(data.data(), input.data(), input.size(), stream);
+    reduce_rows_by_key(data.data(),
+                       columns,
+                       d_labels.data(),
+                       static_cast<char*>(nullptr),
+                       rows,
+                       columns,
+                       keys,
+                       sums.data(),
+                       stream.get(),
+                       true);
+    float actual[5]{};
+    raft::update_host(actual, sums.data(), 5, stream);
+    resource::sync_stream(handle);
+    EXPECT_EQ(actual[0], maximum);
+    EXPECT_EQ(actual[3], 1.0f);
+    EXPECT_EQ(actual[4], 1.0f);
+    EXPECT_EQ(std::bit_cast<uint32_t>(actual[1]), 0x7fc00000u);
+    EXPECT_EQ(std::bit_cast<uint32_t>(actual[2]), 0x7fc00000u);
+  }
 }
 
 TEST(ReduceRowsByKey, SortScratchHonorsConfiguredPool)
