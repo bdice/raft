@@ -13,7 +13,6 @@
 #include <raft/util/kernel_launch.hpp>
 #include <raft/util/vectorized.cuh>
 
-#include <rmm/device_buffer.hpp>
 #include <rmm/device_uvector.hpp>
 #include <rmm/exec_policy.hpp>
 
@@ -305,7 +304,9 @@ void rrbk_priv(DataIteratorT d_A,
 {
   const auto pl    = rrbk_make_priv_plan<SumsT>(nrows, ncols, nkeys);
   const IdxT n_out = nkeys * ncols;
-  rmm::device_uvector<SumsT> partials(static_cast<std::size_t>(pl.n_parts) * n_out, st);
+  rrbk_scratch_buffer storage(
+    sizeof(SumsT) * static_cast<std::size_t>(pl.n_parts) * n_out, st, !dry_run);
+  auto* partials = static_cast<SumsT*>(storage.data());
   const dim3 grid(static_cast<uint32_t>(pl.n_parts),
                   static_cast<uint32_t>(ceildiv<IdxT>(ncols, pl.tile_cols)));
   const std::size_t smem = sizeof(SumsT) * nkeys * pl.tile_cols * pl.n_copies;
@@ -322,13 +323,13 @@ void rrbk_priv(DataIteratorT d_A,
                       nkeys,
                       pl.tile_cols,
                       static_cast<IdxT>(pl.rows_per_part),
-                      partials.data());
+                      partials);
   const auto present = rrbk_key_presence(d_keys, nrows, nkeys, st, dry_run, reset_sums);
   raft::launch_kernel({st, 0, dry_run},
                       dim3(static_cast<uint32_t>(ceildiv<IdxT>(n_out, 32))),
                       dim3(32, 8),
                       rrbk_ordered_partials_kernel<SumsT, IdxT>,
-                      static_cast<const SumsT*>(partials.data()),
+                      static_cast<const SumsT*>(partials),
                       static_cast<IdxT>(pl.n_parts),
                       n_out,
                       d_sums,
@@ -555,7 +556,7 @@ void rrbk_bins(DataIteratorT d_A,
   // Keep NaN and infinity flags outside the signed bins so all bin words use the same carry rule.
   const auto flag_bytes = sizeof(unsigned) * nkeys * ncols;
   const auto bytes      = sizeof(unsigned long long) * n_acc + flag_bytes;
-  rmm::device_buffer scratch(bytes, st);
+  rrbk_scratch_buffer scratch(bytes, st, !dry_run);
   auto* acc       = static_cast<unsigned long long*>(scratch.data());
   auto* nonfinite = reinterpret_cast<unsigned*>(acc + n_acc);
   if (!dry_run) { RAFT_CUDA_TRY(cudaMemsetAsync(scratch.data(), 0, bytes, st)); }
