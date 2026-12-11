@@ -682,6 +682,16 @@ DI void rrbk_load(DataIteratorT d_A, IdxT idx, bool valid, SumsT (&v)[VecLen])
   }
 }
 
+// One Neumaier update with explicitly rounded operations on every architecture.
+DI void rrbk_compensated_add(float x, float& leading, float& correction)
+{
+  const float next     = __fadd_rn(leading, x);
+  const float residual = fabsf(leading) >= fabsf(x) ? __fadd_rn(__fsub_rn(leading, next), x)
+                                                    : __fadd_rn(__fsub_rn(x, next), leading);
+  correction           = __fadd_rn(correction, residual);
+  leading              = next;
+}
+
 template <class T>
 using rrbk_csr_acc_t = std::conditional_t<std::is_same_v<T, float>, double, T>;
 
@@ -772,15 +782,7 @@ RAFT_KERNEL rrbk_csr_reduce_kernel(DataIteratorT d_A,
 #pragma unroll
         for (int cc = 0; cc < VecLen; ++cc) {
           if constexpr (std::is_same_v<SumsT, float>) {
-            // Neumaier compensation retains the low bits of each rounded FP32 addition.
-            const float product  = __fmul_rn(a[u][v][cc], w[u]);
-            const float prior    = leading[v][cc];
-            const float next     = __fadd_rn(prior, product);
-            const float residual = fabsf(prior) >= fabsf(product)
-                                     ? __fadd_rn(__fsub_rn(prior, next), product)
-                                     : __fadd_rn(__fsub_rn(product, next), prior);
-            leading[v][cc]       = next;
-            correction[v][cc]    = __fadd_rn(correction[v][cc], residual);
+            rrbk_compensated_add(__fmul_rn(a[u][v][cc], w[u]), leading[v][cc], correction[v][cc]);
           } else {
             acc[v][cc] = rrbk_fma(a[u][v][cc], w[u], acc[v][cc]);
           }
@@ -1143,50 +1145,99 @@ void rrbk_csr(DataIteratorT d_A,
   }
 }
 
-// Each warp filters 32 consecutive labels with a ballot. All lanes then read
-// consecutive columns of each matching row. Fixed warp ownership and a final
-// eight-way tree give the same accumulation order on every GPU.
-template <int V, typename DataIteratorT, typename KeysIteratorT, typename IdxT>
-RAFT_KERNEL rrbk_short_ballot_kernel(DataIteratorT data,
-                                     IdxT ld,
-                                     KeysIteratorT labels,
-                                     IdxT rows,
-                                     IdxT columns,
-                                     float* sums,
-                                     bool reset)
-{
-  constexpr int warps = 8;
-  __shared__ double partial[V][warps][WarpSize];
-  const int warp = threadIdx.x / WarpSize, lane = threadIdx.x % WarpSize;
-  const IdxT key = blockIdx.y;
-  const IdxT col = (static_cast<IdxT>(blockIdx.x) * WarpSize + lane) * V;
-  double sum[V]{};
-  bool found = false;
-  for (IdxT base = warp * WarpSize; base < rows; base += warps * WarpSize) {
-    const IdxT row   = base + lane;
-    unsigned matches = __ballot_sync(
-      0xffffffffu, row < rows && static_cast<uint64_t>(labels[row]) == static_cast<uint64_t>(key));
-    found |= matches != 0;
-    while (matches) {
-      const IdxT matched_row = base + __ffs(matches) - 1;
-      matches &= matches - 1;
-      float values[V];
-      rrbk_load<V>(data, matched_row * ld + col, col < columns, values);
-#pragma unroll
-      for (int c = 0; c < V; ++c) {
-        sum[c] = __dadd_rn(sum[c], static_cast<double>(values[c]));
-      }
+struct rrbk_short_sum {
+  float leading    = 0;
+  float correction = 0;
+  double spilled   = 0;
+
+  DI void add(float x)
+  {
+    const float prior = leading, prior_correction = correction;
+    rrbk_compensated_add(x, leading, correction);
+    if (!isfinite(leading) || !isfinite(correction)) {
+      // Keep the finite prefix before restarting with the term that exceeded FP32's range.
+      spilled += static_cast<double>(prior) + static_cast<double>(prior_correction);
+      correction = 0;
+      leading    = isfinite(x) ? x : 0;
+      if (!isfinite(x)) { spilled += static_cast<double>(x); }
     }
   }
+
+  DI double value() const
+  {
+    return spilled + (static_cast<double>(leading) + static_cast<double>(correction));
+  }
+};
+
+HDI constexpr int rrbk_short_column_lanes(int64_t columns) { return columns <= 128 ? 8 : 16; }
+
+// A warp gathers its matching row indices in input order. Subwarps read different
+// rows of that list and contiguous columns. Both reduction trees have a fixed order.
+template <int V, typename DataIteratorT, typename KeysIteratorT, typename IdxT>
+RAFT_KERNEL rrbk_short_rows_kernel(DataIteratorT data,
+                                   IdxT ld,
+                                   KeysIteratorT labels,
+                                   IdxT rows,
+                                   IdxT columns,
+                                   float* sums,
+                                   bool reset)
+{
+  constexpr int warps = 8, window = 512;
+  __shared__ uint16_t indices[warps][window];
+  __shared__ double partial[V][warps][WarpSize];
+  const int warp = threadIdx.x / WarpSize, lane = threadIdx.x % WarpSize;
+  const int column_lanes = rrbk_short_column_lanes(columns);
+  const int column_lane = lane % column_lanes, row_lane = lane / column_lanes;
+  const int row_lanes = WarpSize / column_lanes;
+  const IdxT key      = blockIdx.y;
+  const IdxT col      = (static_cast<IdxT>(blockIdx.x) * column_lanes + column_lane) * V;
+  rrbk_short_sum sum[V]{};
+  bool found = false;
+  for (IdxT base = warp * window; base < rows; base += warps * window) {
+    int count = 0;
+    for (int offset = 0; offset < window; offset += WarpSize) {
+      const IdxT row = base + offset + lane;
+      const bool matches =
+        row < rows && static_cast<uint64_t>(labels[row]) == static_cast<uint64_t>(key);
+      const unsigned mask = __ballot_sync(0xffffffffu, matches);
+      if (matches) { indices[warp][count + __popc(mask & ((1u << lane) - 1))] = offset + lane; }
+      count += __popc(mask);
+    }
+    __syncwarp();
+    found |= count != 0;
+    for (int rank = row_lane; rank < count; rank += 4 * row_lanes) {
+      float values[4][V];
+#pragma unroll
+      for (int u = 0; u < 4; ++u) {
+        const int position = rank + u * row_lanes;
+        const IdxT row     = position < count ? base + indices[warp][position] : 0;
+        rrbk_load<V>(data, row * ld + col, position < count && col < columns, values[u]);
+      }
+#pragma unroll
+      for (int u = 0; u < 4; ++u) {
+#pragma unroll
+        for (int c = 0; c < V; ++c) {
+          sum[c].add(values[u][c]);
+        }
+      }
+    }
+    __syncwarp();
+  }
 #pragma unroll
   for (int c = 0; c < V; ++c) {
-    partial[c][warp][lane] = sum[c];
+    double total = sum[c].value();
+    for (int delta = WarpSize / 2; delta >= column_lanes; delta /= 2) {
+      total = __dadd_rn(total, __shfl_down_sync(0xffffffffu, total, delta));
+    }
+    if (row_lane == 0) { partial[c][warp][column_lane] = total; }
   }
   const bool any = __syncthreads_or(found);
-  if (warp != 0 || col >= columns || (!reset && !any)) { return; }
+  if (warp != 0 || row_lane != 0 || col >= columns || (!reset && !any)) { return; }
 #pragma unroll
   for (int c = 0; c < V; ++c) {
-    auto pairs = [&](int w) { return __dadd_rn(partial[c][w][lane], partial[c][w + 1][lane]); };
+    auto pairs = [&](int w) {
+      return __dadd_rn(partial[c][w][column_lane], partial[c][w + 1][column_lane]);
+    };
     const double total = __dadd_rn(__dadd_rn(pairs(0), pairs(2)), __dadd_rn(pairs(4), pairs(6)));
     const IdxT pos     = key * columns + col + c;
     const float prior  = reset ? 0.0f : sums[pos];
@@ -1200,17 +1251,17 @@ template <typename DataIteratorT,
           typename WeightT,
           typename SumsT,
           typename IdxT>
-bool rrbk_try_short_ballot(DataIteratorT data,
-                           IdxT ld,
-                           KeysIteratorT labels,
-                           const WeightT* weights,
-                           IdxT rows,
-                           IdxT columns,
-                           IdxT keys,
-                           SumsT* sums,
-                           cudaStream_t stream,
-                           bool dry_run,
-                           bool reset)
+bool rrbk_try_short_rows(DataIteratorT data,
+                         IdxT ld,
+                         KeysIteratorT labels,
+                         const WeightT* weights,
+                         IdxT rows,
+                         IdxT columns,
+                         IdxT keys,
+                         SumsT* sums,
+                         cudaStream_t stream,
+                         bool dry_run,
+                         bool reset)
 {
   if constexpr (std::is_same_v<SumsT, float>) {
     if (weights || rows < 128 || rows > 65536 || columns < 32 || columns > 4096 || keys < 16 ||
@@ -1221,18 +1272,19 @@ bool rrbk_try_short_ballot(DataIteratorT data,
     auto launch = [&](auto vec, auto stride) {
       using Index     = decltype(stride);
       constexpr int V = decltype(vec)::value;
-      raft::launch_kernel({stream, 0, dry_run},
-                          dim3(static_cast<unsigned>(ceildiv<IdxT>(columns, WarpSize * V)),
-                               static_cast<unsigned>(keys)),
-                          dim3(8 * WarpSize),
-                          rrbk_short_ballot_kernel<V, DataIteratorT, KeysIteratorT, Index>,
-                          data,
-                          stride,
-                          labels,
-                          static_cast<Index>(rows),
-                          static_cast<Index>(columns),
-                          sums,
-                          reset);
+      raft::launch_kernel(
+        {stream, 0, dry_run},
+        dim3(static_cast<unsigned>(ceildiv<IdxT>(columns, rrbk_short_column_lanes(columns) * V)),
+             static_cast<unsigned>(keys)),
+        dim3(8 * WarpSize),
+        rrbk_short_rows_kernel<V, DataIteratorT, KeysIteratorT, Index>,
+        data,
+        stride,
+        labels,
+        static_cast<Index>(rows),
+        static_cast<Index>(columns),
+        sums,
+        reset);
     };
     auto select_vector_width = [&](auto stride) {
       if constexpr (std::is_same_v<DataIteratorT, const float*> ||
@@ -1397,17 +1449,17 @@ void reduce_rows_by_key(const DataIteratorT d_A,
     "weight precision, we throw an error here.");
 
   const auto output_bytes = reset_sums ? rrbk_output_bytes<SumsT>(ncols, nkeys) : 0;
-  if (rrbk_try_short_ballot(d_A,
-                            int64_t(lda),
-                            d_keys,
-                            d_weights,
-                            int64_t(nrows),
-                            int64_t(ncols),
-                            int64_t(nkeys),
-                            d_sums,
-                            stream,
-                            dry_run,
-                            reset_sums)) {
+  if (rrbk_try_short_rows(d_A,
+                          int64_t(lda),
+                          d_keys,
+                          d_weights,
+                          int64_t(nrows),
+                          int64_t(ncols),
+                          int64_t(nkeys),
+                          d_sums,
+                          stream,
+                          dry_run,
+                          reset_sums)) {
     return;
   }
   if (output_bytes && !dry_run) { RAFT_CUDA_TRY(cudaMemsetAsync(d_sums, 0, output_bytes, stream)); }

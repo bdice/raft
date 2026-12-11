@@ -713,24 +713,23 @@ TEST(ReduceRowsByKey, ShortGroupsResetEmptyAndOccupiedKeys)
   EXPECT_EQ(std::memcmp(output.data(), expected.data(), output.size() * sizeof(float)), 0);
 }
 
-TEST(ReduceRowsByKey, ShortGroupsAvoidIntermediateOverflow)
+TEST(ReduceRowsByKey, ShortGroupsRetainCorrectionsAndHandleOverflow)
 {
   constexpr int rows = 8192, columns = 128, keys = 16;
   raft::resources handle;
   const auto stream = resource::get_cuda_stream(handle);
   std::vector<int> labels(rows, 0);
   std::vector<float> input(rows * columns, 0.0f);
-  // The fixed row stripes place the two positive terms in the same local accumulator.
+  // With four row lanes, rows 0, 4, and 8 reach the same local sum in input order.
   const float maximum = std::numeric_limits<float>::max();
-  for (int row : {0, 8}) {
-    input[row * columns] = maximum;
-  }
-  for (int row : {4, 12}) {
-    input[row * columns] = -maximum;
-  }
-  input[1]           = std::bit_cast<float>(uint32_t{0x7fc12345});
-  input[2]           = std::numeric_limits<float>::infinity();
-  input[columns + 2] = -std::numeric_limits<float>::infinity();
+  input[0] = input[4 * columns] = maximum;
+  input[8 * columns]            = -maximum;
+  input[3]                      = 0x1p25f;
+  input[4 * columns + 3]        = 1.0f;
+  input[8 * columns + 3]        = -0x1p25f;
+  input[1]                      = std::bit_cast<float>(uint32_t{0x7fc12345});
+  input[2]                      = std::numeric_limits<float>::infinity();
+  input[columns + 2]            = -std::numeric_limits<float>::infinity();
   rmm::device_uvector<int> d_labels(rows, stream);
   rmm::device_uvector<float> data(input.size(), stream), sums(keys * columns, stream);
   raft::update_device(d_labels.data(), labels.data(), labels.size(), stream);
@@ -745,10 +744,11 @@ TEST(ReduceRowsByKey, ShortGroupsAvoidIntermediateOverflow)
                      sums.data(),
                      stream.get(),
                      true);
-  float actual[3]{};
-  raft::update_host(actual, sums.data(), 3, stream);
+  float actual[4]{};
+  raft::update_host(actual, sums.data(), 4, stream);
   resource::sync_stream(handle);
-  EXPECT_EQ(actual[0], 0.0f);
+  EXPECT_EQ(actual[0], maximum);
+  EXPECT_EQ(actual[3], 1.0f);
   EXPECT_EQ(std::bit_cast<uint32_t>(actual[1]), 0x7fc00000u);
   EXPECT_EQ(std::bit_cast<uint32_t>(actual[2]), 0x7fc00000u);
 }
