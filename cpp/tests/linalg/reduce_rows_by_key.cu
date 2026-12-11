@@ -715,10 +715,10 @@ TEST(ReduceRowsByKey, ShortGroupsResetEmptyAndOccupiedKeys)
 
 TEST(ReduceRowsByKey, ShortGroupsRetainCorrectionsAndHandleOverflow)
 {
-  constexpr int rows = 8192;
   raft::resources handle;
   const auto stream = resource::get_cuda_stream(handle);
   for (const auto [keys, columns] : {std::pair{16, 128}, std::pair{16, 256}, std::pair{512, 256}}) {
+    const int rows = columns == 128 ? 65536 : 8192;
     SCOPED_TRACE(::testing::Message() << "keys=" << keys << " columns=" << columns);
     std::vector<int> labels(rows, 0);
     std::vector<float> input(rows * columns, 0.0f);
@@ -735,6 +735,19 @@ TEST(ReduceRowsByKey, ShortGroupsRetainCorrectionsAndHandleOverflow)
     input[8 * columns + 4]        = -0x1p80f;
     input[2]                      = std::numeric_limits<float>::infinity();
     input[columns + 2]            = -std::numeric_limits<float>::infinity();
+    // Separate the same three terms by warp-sized or 512-row windows.
+    const int warp_step                = keys == 512 ? 32 : 512;
+    input[5]                           = 0x1p80f;
+    input[warp_step * columns + 5]     = 1.0f;
+    input[2 * warp_step * columns + 5] = -0x1p80f;
+    input[6]                           = 0x1p80f;
+    input[4 * columns + 6]             = 1.0f;
+    input[warp_step * columns + 6]     = -0x1p80f;
+    input[7]                           = 0x1p25f;
+    input[warp_step * columns + 7]     = 1.0f;
+    input[2 * warp_step * columns + 7] = -0x1p25f;
+    // Check the last tile, including row 65,535 in the largest input.
+    input[(rows - 1) * columns + 8] = 17.0f;
     rmm::device_uvector<int> d_labels(rows, stream);
     rmm::device_uvector<float> data(input.size(), stream), sums(keys * columns, stream);
     raft::update_device(d_labels.data(), labels.data(), labels.size(), stream);
@@ -749,12 +762,16 @@ TEST(ReduceRowsByKey, ShortGroupsRetainCorrectionsAndHandleOverflow)
                        sums.data(),
                        stream.get(),
                        true);
-    float actual[5]{};
-    raft::update_host(actual, sums.data(), 5, stream);
+    float actual[9]{};
+    raft::update_host(actual, sums.data(), 9, stream);
     resource::sync_stream(handle);
     EXPECT_EQ(actual[0], maximum);
     EXPECT_EQ(actual[3], 1.0f);
     EXPECT_EQ(actual[4], 1.0f);
+    EXPECT_EQ(actual[5], 1.0f);
+    EXPECT_EQ(actual[6], 1.0f);
+    EXPECT_EQ(actual[7], 1.0f);
+    EXPECT_EQ(actual[8], 17.0f);
     EXPECT_EQ(std::bit_cast<uint32_t>(actual[1]), 0x7fc00000u);
     EXPECT_EQ(std::bit_cast<uint32_t>(actual[2]), 0x7fc00000u);
   }

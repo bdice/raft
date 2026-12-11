@@ -1145,9 +1145,8 @@ void rrbk_csr(DataIteratorT d_A,
 }
 
 struct rrbk_short_sum {
-  float leading    = 0;
-  float correction = 0;
-  double spilled   = 0;
+  float leading, correction;
+  double spilled;
 
   DI void add(float x)
   {
@@ -1162,60 +1161,92 @@ struct rrbk_short_sum {
     }
   }
 
-  DI double value() const
+  DI void merge(const rrbk_short_sum& other)
   {
-    return spilled + (static_cast<double>(leading) + static_cast<double>(correction));
+    spilled = __dadd_rn(spilled, other.spilled);
+    add(other.leading);
+    add(other.correction);
+  }
+
+  DI void write(float* destination, bool reset)
+  {
+    const float prior = reset ? 0.0f : *destination;
+    add(prior);
+    const double total = spilled + (static_cast<double>(leading) + static_cast<double>(correction));
+    *destination       = isnan(prior) ? prior : rrbk_round_float(total);
   }
 };
 
-HDI constexpr int rrbk_short_column_lanes(int64_t columns, bool sparse)
+constexpr int kShortMaskWarps = 4, kShortDenseWarps = 8;
+
+HDI constexpr int rrbk_short_tile_lanes(int64_t columns, bool sparse)
 {
-  return sparse || columns > 128 ? WarpSize : 8;
+  return sparse ? kShortMaskWarps * WarpSize : (columns > 128 ? WarpSize : 8);
 }
 
-// Each warp consumes matching rows in input order. Sparse groups use the ballot
-// directly. Denser groups share a row list to read several rows concurrently.
-template <int V, typename DataIteratorT, typename KeysIteratorT, typename IdxT>
+// Sparse feature tiles share label ballots. Dense tiles split rows among warps and merge in order.
+template <bool Sparse, int V, typename DataIteratorT, typename KeysIteratorT, typename IdxT>
 RAFT_KERNEL rrbk_short_rows_kernel(DataIteratorT data,
                                    IdxT ld,
                                    KeysIteratorT labels,
                                    IdxT rows,
                                    IdxT columns,
                                    float* sums,
-                                   bool reset,
-                                   bool sparse)
+                                   bool reset)
 {
-  constexpr int warps = 8, window = 512;
-  __shared__ uint16_t indices[warps][window];
-  __shared__ double partial[V][warps][WarpSize];
   const int warp = threadIdx.x / WarpSize, lane = threadIdx.x % WarpSize;
-  const int column_lanes = rrbk_short_column_lanes(columns, sparse);
+  const int tile_lanes   = rrbk_short_tile_lanes(columns, Sparse);
+  const int column_lanes = Sparse ? WarpSize : tile_lanes;
   const int column_lane = lane % column_lanes, row_lane = lane / column_lanes;
   const int row_lanes = WarpSize / column_lanes;
   const IdxT key      = blockIdx.y;
-  const IdxT col      = (static_cast<IdxT>(blockIdx.x) * column_lanes + column_lane) * V;
-  bool found          = false;
+  const IdxT col      = (static_cast<IdxT>(blockIdx.x) * tile_lanes +
+                    (Sparse ? static_cast<int>(threadIdx.x) : column_lane)) *
+                   V;
+  bool found = false;
   rrbk_short_sum sum[V]{};
-  if (sparse) {
-    // With at most a warp's worth of rows per key on average, consume sparse matches directly.
-    for (IdxT base = warp * WarpSize; base < rows; base += warps * WarpSize) {
-      const IdxT row   = base + lane;
-      unsigned matches = __ballot_sync(
-        0xffffffffu,
-        row < rows && static_cast<uint64_t>(labels[row]) == static_cast<uint64_t>(key));
-      found |= matches != 0;
-      while (matches) {
-        const IdxT matched = base + __ffs(matches) - 1;
-        matches &= matches - 1;
-        float values[V];
-        rrbk_load<V>(data, matched * ld + col, col < columns, values);
+  if constexpr (Sparse) {
+    // Share each group of 32 label comparisons across every feature warp in this block.
+    constexpr int tile_rows = 4096;
+    __shared__ unsigned masks[tile_rows / WarpSize];
+    for (IdxT tile = 0; tile < rows; tile += tile_rows) {
+      const int count = static_cast<int>(min(static_cast<IdxT>(tile_rows), rows - tile));
+      const int words = (count + WarpSize - 1) / WarpSize;
+      for (int word = warp; word < words; word += kShortMaskWarps) {
+        const IdxT row      = tile + word * WarpSize + lane;
+        const unsigned mask = __ballot_sync(
+          0xffffffffu,
+          row < rows && static_cast<uint64_t>(labels[row]) == static_cast<uint64_t>(key));
+        if (lane == 0) { masks[word] = mask; }
+      }
+      __syncthreads();
+      for (int first = 0; first < words; first += WarpSize) {
+        const int word      = first + lane;
+        const unsigned mask = word < words ? masks[word] : 0;
+        unsigned used       = __ballot_sync(0xffffffffu, mask != 0);
+        found |= used != 0;
+        while (used) {
+          const int selected = __ffs(used) - 1;
+          used &= used - 1;
+          unsigned matches = __shfl_sync(0xffffffffu, mask, selected);
+          while (matches) {
+            const IdxT matched = tile + (first + selected) * WarpSize + __ffs(matches) - 1;
+            matches &= matches - 1;
+            float values[V];
+            rrbk_load<V>(data, matched * ld + col, col < columns, values);
 #pragma unroll
-        for (int c = 0; c < V; ++c) {
-          sum[c].add(values[c]);
+            for (int c = 0; c < V; ++c) {
+              sum[c].add(values[c]);
+            }
+          }
         }
       }
+      if (tile + tile_rows < rows) { __syncthreads(); }
     }
   } else {
+    constexpr int warps = kShortDenseWarps, window = 512;
+    __shared__ uint16_t indices[warps][window];
+    __shared__ rrbk_short_sum partial[V][warps][WarpSize];
     for (IdxT base = warp * window; base < rows; base += warps * window) {
       int count = 0;
       for (int offset = 0; offset < window; offset += WarpSize) {
@@ -1246,27 +1277,33 @@ RAFT_KERNEL rrbk_short_rows_kernel(DataIteratorT data,
       }
       __syncwarp();
     }
-  }
 #pragma unroll
-  for (int c = 0; c < V; ++c) {
-    double total = sum[c].value();
-    for (int delta = WarpSize / 2; delta >= column_lanes; delta /= 2) {
-      total = __dadd_rn(total, __shfl_down_sync(0xffffffffu, total, delta));
+    for (int c = 0; c < V; ++c) {
+      rrbk_short_sum total = sum[c];
+      for (int delta = WarpSize / 2; delta >= column_lanes; delta /= 2) {
+        const rrbk_short_sum other{__shfl_down_sync(0xffffffffu, total.leading, delta),
+                                   __shfl_down_sync(0xffffffffu, total.correction, delta),
+                                   __shfl_down_sync(0xffffffffu, total.spilled, delta)};
+        total.merge(other);
+      }
+      if (row_lane == 0) { partial[c][warp][column_lane] = total; }
     }
-    if (row_lane == 0) { partial[c][warp][column_lane] = total; }
+    found = __syncthreads_or(found);
+    // After the barrier, one lane per output component merges the warp partials in order.
+    const int component = threadIdx.x / column_lanes, owner = threadIdx.x % column_lanes;
+    const IdxT target = (static_cast<IdxT>(blockIdx.x) * column_lanes + owner) * V + component;
+    if (component >= V || target >= columns || (!reset && !found)) { return; }
+    rrbk_short_sum total = partial[component][0][owner];
+    for (int w = 1; w < warps; ++w) {
+      total.merge(partial[component][w][owner]);
+    }
+    total.write(sums + key * columns + target, reset);
+    return;
   }
-  const bool any = __syncthreads_or(found);
-  if (warp != 0 || row_lane != 0 || col >= columns || (!reset && !any)) { return; }
+  if (col >= columns || (!reset && !found)) { return; }
 #pragma unroll
   for (int c = 0; c < V; ++c) {
-    auto pairs = [&](int w) {
-      return __dadd_rn(partial[c][w][column_lane], partial[c][w + 1][column_lane]);
-    };
-    const double total = __dadd_rn(__dadd_rn(pairs(0), pairs(2)), __dadd_rn(pairs(4), pairs(6)));
-    const IdxT pos     = key * columns + col + c;
-    const float prior  = reset ? 0.0f : sums[pos];
-    sums[pos] =
-      isnan(prior) ? prior : rrbk_round_float(__dadd_rn(static_cast<double>(prior), total));
+    sum[c].write(sums + key * columns + col + c, reset);
   }
 }
 
@@ -1297,20 +1334,21 @@ bool rrbk_try_short_rows(DataIteratorT data,
     auto launch       = [&](auto vec, auto stride) {
       using Index     = decltype(stride);
       constexpr int V = decltype(vec)::value;
+      auto kernel = sparse ? rrbk_short_rows_kernel<true, V, DataIteratorT, KeysIteratorT, Index>
+                                 : rrbk_short_rows_kernel<false, V, DataIteratorT, KeysIteratorT, Index>;
       raft::launch_kernel({stream, 0, dry_run},
                           dim3(static_cast<unsigned>(ceildiv<IdxT>(
-                                 columns, rrbk_short_column_lanes(columns, sparse) * V)),
+                                 columns, rrbk_short_tile_lanes(columns, sparse) * V)),
                                static_cast<unsigned>(keys)),
-                          dim3(8 * WarpSize),
-                          rrbk_short_rows_kernel<V, DataIteratorT, KeysIteratorT, Index>,
+                          dim3((sparse ? kShortMaskWarps : kShortDenseWarps) * WarpSize),
+                          kernel,
                           data,
                           stride,
                           labels,
                           static_cast<Index>(rows),
                           static_cast<Index>(columns),
                           sums,
-                          reset,
-                          sparse);
+                          reset);
     };
     auto select_vector_width = [&](auto stride) {
       if constexpr (std::is_same_v<DataIteratorT, const float*> ||
