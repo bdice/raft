@@ -1010,7 +1010,9 @@ void rrbk_csr(DataIteratorT d_A,
   }
   const IdxT lanes_needed = ceildiv<IdxT>(ncols, kValuesPerLane);
   int lc                  = 1;
-  const int column_lanes  = std::is_same_v<SumsT, float> ? 16 : WarpSize;
+  // Split a warp across rows when groups average at least a full reduction chunk.
+  const int column_lanes =
+    std::is_same_v<SumsT, float> && batch_rows / nkeys >= kCsrChunk ? 16 : WarpSize;
   while (lc < column_lanes && lc < lanes_needed) {
     lc *= 2;
   }
